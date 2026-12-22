@@ -6,7 +6,7 @@ import {
 } from "@openai/agents";
 
 import OpenAI from "openai";
-import { policyAgent } from "./agents/policy.agent.js";
+import { communicationAgent } from "./agents/communication.agent.js";
 
 const client = new OpenAI({
   baseURL: "https://openrouter.ai/api/v1",
@@ -20,52 +20,42 @@ setOpenAIAPI("chat_completions");
 setTracingDisabled(true);
 
 async function main() {
-  const investigationResult = `
-Customer Issue:
-Order has not arrived and was supposed to arrive yesterday.
+  const verificationResult = `
+Original Customer Issue:
+My order was supposed to arrive yesterday but it has not arrived.
 
-Issue Category:
-Delivery
+Resolution Result:
+Refund request was successfully submitted.
 
-Priority:
-MEDIUM
+Verification Status:
+VERIFIED
 
-Urgency:
-HIGH
+Resolution Valid:
+Yes
 
-Investigation Status:
-Information Missing
+Issue Resolved:
+Yes
 
-Available Information:
-- Delivery was expected yesterday
-- Order has not arrived
-- Shipment status is unresolved
+Pending Actions:
+None
 
-Missing Information:
-- Order ID
-- Customer ID
-- Tracking number
-- Current shipment status
+Escalation Required:
+No
 
-Verification Required:
-- Verify order details
-- Verify shipment status
+Reason:
+The refund request successfully addresses the customer's issue.
 
-Possible Cause:
-Shipment delay or carrier-related issue.
-
-Investigation Result:
-The issue cannot be fully investigated without order
-and shipment information.
+Next Agent:
+Communication Agent
 `;
 
   const result = await run(
-    policyAgent,
-    investigationResult
+    communicationAgent,
+    verificationResult
   );
 
   console.log("\n==============================");
-  console.log("        POLICY AGENT");
+  console.log("      COMMUNICATION AGENT");
   console.log("==============================\n");
 
   console.log(result.finalOutput);
