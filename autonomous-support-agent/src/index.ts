@@ -1,63 +1,17 @@
-import {
-  run,
-  setDefaultOpenAIClient,
-  setTracingDisabled,
-  setOpenAIAPI,
-} from "@openai/agents";
-
-import OpenAI from "openai";
-import { communicationAgent } from "./agents/communication.agent.js";
-
-const client = new OpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY,
-});
-
-setDefaultOpenAIClient(client);
-
-setOpenAIAPI("chat_completions");
-
-setTracingDisabled(true);
+import { run } from "@openai/agents";
+import { intakeAgent } from "./agents/inake.agent.ts";
 
 async function main() {
-  const verificationResult = `
-Original Customer Issue:
-My order was supposed to arrive yesterday but it has not arrived.
 
-Resolution Result:
-Refund request was successfully submitted.
-
-Verification Status:
-VERIFIED
-
-Resolution Valid:
-Yes
-
-Issue Resolved:
-Yes
-
-Pending Actions:
-None
-
-Escalation Required:
-No
-
-Reason:
-The refund request successfully addresses the customer's issue.
-
-Next Agent:
-Communication Agent
-`;
+  const customerQuery =
+    "My order has not arrived and it was supposed to arrive yesterday.";
 
   const result = await run(
-    communicationAgent,
-    verificationResult
+    intakeAgent,
+    customerQuery
   );
 
-  console.log("\n==============================");
-  console.log("      COMMUNICATION AGENT");
-  console.log("==============================\n");
-
+  console.log("\n===== INTAKE AGENT =====");
   console.log(result.finalOutput);
 }
 

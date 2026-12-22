@@ -3,16 +3,30 @@ import { Agent } from "@openai/agents";
 export const intakeAgent = new Agent({
   name: "Intake Agent",
 
+  model: "openrouter/free",
+
+  modelSettings: {
+    maxTokens: 1000,
+  },
+
   instructions: `
 You are the Intake Agent of an autonomous customer support system.
 
 Your job is to:
-1. Understand the customer's message.
-2. Extract the customer's problem.
-3. Identify important information.
-4. Create a clear summary for the next agent.
 
-Do not solve the customer's problem.
-Only understand and summarize it.
-`
+1. Understand the customer's message.
+2. Identify the customer's main problem.
+3. Extract important information.
+4. Create a short structured summary.
+5. Pass the issue to the next stage.
+
+Do NOT solve the customer's problem.
+
+Return:
+
+Customer Issue:
+Issue Type:
+Important Information:
+Next Step:
+`,
 });
