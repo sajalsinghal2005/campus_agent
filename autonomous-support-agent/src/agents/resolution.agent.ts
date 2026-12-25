@@ -21,6 +21,12 @@ export const ResolutionSchema = z.object({
 export const resolutionAgent = new Agent({
     name: "Resolution Agent",
 
+    model: "openrouter/free",
+
+    modelSettings: {
+        maxTokens: 700,
+    },
+
     instructions: `
         You are the Resolution Agent of an autonomous
         customer support system.
