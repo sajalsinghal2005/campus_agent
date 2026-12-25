@@ -1,30 +1,31 @@
-import { Runner, OpenAIProvider } from "@openai/agents";
-import { intakeAgent } from "./agents/intake.agent.ts";
+import {
+  setDefaultOpenAIClient,
+  setTracingDisabled,
+  setOpenAIAPI,
+} from "@openai/agents";
 
-const provider = new OpenAIProvider({
-    apiKey: process.env.GEMINI_API_KEY,
-    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-    useResponses: false
+import OpenAI from "openai";
+import { runSupportWorkflow } from "./agents/orchestrator.js";
+
+const client = new OpenAI({
+  baseURL: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
 });
 
-const runner = new Runner({
-    modelProvider: provider,
-    model: process.env.LLM_MODEL!,
-    tracingDisabled: true
-});
+setDefaultOpenAIClient(client);
+
+setOpenAIAPI("chat_completions");
+
+setTracingDisabled(true);
 
 async function main() {
-
   const customerQuery =
-    "My order has not arrived and it was supposed to arrive yesterday.";
+    "The resolution should always fail until maximum retry.";
 
-  const result = await runner.run(
-    intakeAgent,
-    customerQuery
-  );
+  const result = await runSupportWorkflow(customerQuery);
 
-  console.log("\n===== INTAKE AGENT =====");
-  console.log(result.finalOutput);
+  console.log("\n===== FINAL RESPONSE =====");
+  console.log(result.communicationOutput);
 }
 
 main().catch(console.error);
