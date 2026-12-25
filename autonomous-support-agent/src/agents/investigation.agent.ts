@@ -1,59 +1,9 @@
-import { Agent, tool, RunContext } from "@openai/agents";
-import { z } from "zod";
+import { Agent } from "@openai/agents";
 
-interface CustomerContext {
-    customerId: string;
-}
-
-// Simulated order database
-const orders = [
-    {
-        orderId: "ORD101",
-        customerId: "CUS101",
-        product: "Wireless Headphones",
-        status: "In Transit",
-        paymentStatus: "Paid",
-        deliveryStatus: "Delayed"
-    },
-    {
-        orderId: "ORD102",
-        customerId: "CUS102",
-        product: "Mechanical Keyboard",
-        status: "Delivered",
-        paymentStatus: "Paid",
-        deliveryStatus: "On Time"
-    }
-];
-
-// Tool for retrieving customer orders
-const getCustomerOrders = tool({
-    name: "get_customer_orders",
-
-    description: "Retrieve orders belonging to the current customer.",
-
-    parameters: z.object({}),
-
-    execute: async (
-        _args,
-        runContext?: RunContext<CustomerContext>
-    ) => {
-        const customerId = runContext?.context.customerId;
-
-        if (!customerId) {
-            return { error: "Customer identity is unavailable." };
-        }
-
-        const customerOrders = orders.filter(
-            order => order.customerId === customerId
-        );
-
-        if (customerOrders.length === 0) {
-            return { error: "No orders found for this customer." };
-        }
-
-        return customerOrders;
-    }
-});
+import {
+    getCustomerOrders,
+    type CustomerContext
+} from "../tools/order.tool.js";
 
 // Investigation Agent
 export const investigationAgent = new Agent<CustomerContext>({
@@ -69,6 +19,16 @@ export const investigationAgent = new Agent<CustomerContext>({
         You are the Investigation Agent of an autonomous
         customer support system.
 
+        Investigate customer complaints by retrieving
+        relevant order records.
+
+        Use the available tools to verify order status,
+        payment status and delivery information.
+
+        Never fabricate information.
+        Request clarification if multiple orders match.
+        Do not modify any records
+        
         Your responsibilities are:
 
         1. Analyze the customer issue received from the Intake Agent.

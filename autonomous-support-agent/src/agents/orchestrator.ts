@@ -28,19 +28,31 @@ import {
   mockResolutionRetry,
   mockVerificationRetrySuccess,
   mockResolutionAlwaysFail,
-mockVerificationAlwaysFail,
+  mockVerificationAlwaysFail,
 } from "./mockAgents.js";
+
 
 const MAX_REPLANS = 2;
 
 const MOCK_MODE = process.env.MOCK_MODE === "true";
 
+
+// ============================================================
+// HELPER FUNCTIONS
+// ============================================================
+
 function finalOutputText(output: any): string {
-  return (
-    output?.finalOutput?.toString?.() ??
-    String(output?.finalOutput ?? "")
-  );
+  const value = output?.finalOutput;
+
+  if (value === undefined || value === null) {
+    return "";
+  }
+
+  return typeof value === "string"
+    ? value
+    : JSON.stringify(value);
 }
+
 
 function getPolicyDecision(policyOutput: string) {
   const lower = policyOutput.toLowerCase();
@@ -62,6 +74,7 @@ function getPolicyDecision(policyOutput: string) {
     escalated,
   };
 }
+
 
 function getVerificationDecision(verificationOutput: string) {
   const lower = verificationOutput.toLowerCase();
@@ -85,22 +98,28 @@ function getVerificationDecision(verificationOutput: string) {
   };
 }
 
+
+// ============================================================
+// MAIN SUPPORT WORKFLOW
+// ============================================================
+
 export async function runSupportWorkflow(
-  customerQuery: string
+  customerQuery: string,
+  customerId: string
 ) {
+
   console.log("\n==============================");
   console.log("   AUTONOMOUS SUPPORT AGENT");
   console.log("==============================");
 
-  console.log(
-    `\nMode: ${MOCK_MODE ? "MOCK" : "REAL LLM"}`
-  );
+  console.log(`\nMode: ${MOCK_MODE ? "MOCK" : "REAL LLM"}`);
 
   const scenario = MOCK_MODE
     ? await detectScenario(customerQuery)
     : "NORMAL";
 
   console.log(`Scenario: ${scenario}`);
+
 
   // ============================================================
   // 1. INTAKE
@@ -111,8 +130,11 @@ export async function runSupportWorkflow(
   let intakeOutput: string;
 
   if (MOCK_MODE) {
+
     intakeOutput = await mockIntake(customerQuery);
+
   } else {
+
     const result = await run(
       intakeAgent,
       customerQuery
@@ -124,6 +146,7 @@ export async function runSupportWorkflow(
   console.log("\nINTAKE OUTPUT:");
   console.log(intakeOutput);
 
+
   // ============================================================
   // 2. CLASSIFICATION
   // ============================================================
@@ -133,8 +156,11 @@ export async function runSupportWorkflow(
   let classificationOutput: string;
 
   if (MOCK_MODE) {
+
     classificationOutput = await mockClassification();
+
   } else {
+
     const result = await run(
       classificationAgent,
       intakeOutput
@@ -146,6 +172,7 @@ export async function runSupportWorkflow(
   console.log("\nCLASSIFICATION OUTPUT:");
   console.log(classificationOutput);
 
+
   // ============================================================
   // 3. INVESTIGATION
   // ============================================================
@@ -155,11 +182,37 @@ export async function runSupportWorkflow(
   let investigationOutput: string;
 
   if (MOCK_MODE) {
+
     investigationOutput = await mockInvestigation();
+
   } else {
+
     const result = await run(
+
       investigationAgent,
-      intakeOutput
+
+      `
+Original Customer Issue:
+${customerQuery}
+
+Intake Report:
+${intakeOutput}
+
+Classification Report:
+${classificationOutput}
+
+Investigate the customer's issue using the available
+order retrieval tools.
+
+Do not fabricate customer or order records.
+`,
+
+      {
+        context: {
+          customerId: customerId,
+        },
+      }
+
     );
 
     investigationOutput = finalOutputText(result);
@@ -167,6 +220,7 @@ export async function runSupportWorkflow(
 
   console.log("\nINVESTIGATION OUTPUT:");
   console.log(investigationOutput);
+
 
   // ============================================================
   // 4. POLICY
@@ -177,36 +231,30 @@ export async function runSupportWorkflow(
   let policyOutput: string;
 
   if (MOCK_MODE) {
-    /*
-     * IMPORTANT:
-     *
-     * VERIFICATION_FAILURE should first follow the
-     * normal resolution path.
-     *
-     * The failure happens during Verification,
-     * not during Policy.
-     */
+
     if (
       scenario === "NORMAL" ||
       scenario === "VERIFICATION_FAILURE" ||
       scenario === "VERIFICATION_ALWAYS_FAIL"
     ) {
+
       policyOutput = await mockPolicyNormal();
-    } else if (
-      scenario === "MISSING_INFORMATION"
-    ) {
-      policyOutput =
-        await mockPolicyMissingInformation();
-    } else if (
-      scenario === "HUMAN_APPROVAL"
-    ) {
-      policyOutput =
-        await mockPolicyHumanApproval();
+
+    } else if (scenario === "MISSING_INFORMATION") {
+
+      policyOutput = await mockPolicyMissingInformation();
+
+    } else if (scenario === "HUMAN_APPROVAL") {
+
+      policyOutput = await mockPolicyHumanApproval();
+
     } else {
-      policyOutput =
-        await mockPolicyEscalation();
+
+      policyOutput = await mockPolicyEscalation();
     }
+
   } else {
+
     const result = await run(
       policyAgent,
       investigationOutput
@@ -218,12 +266,12 @@ export async function runSupportWorkflow(
   console.log("\nPOLICY OUTPUT:");
   console.log(policyOutput);
 
+
   // ============================================================
   // POLICY DECISION
   // ============================================================
 
-  const policyDecision =
-    getPolicyDecision(policyOutput);
+  const policyDecision = getPolicyDecision(policyOutput);
 
   console.log("\nPolicy Decision:");
   console.log(policyDecision);
@@ -231,18 +279,16 @@ export async function runSupportWorkflow(
   let resolutionOutput = "";
   let verificationOutput = "";
 
+
   // ============================================================
   // 5. CONDITIONAL ROUTING
   // ============================================================
 
   if (policyDecision.missingInformation) {
-    console.log(
-      "\n⚠ Missing information detected."
-    );
 
-    console.log(
-      "→ Routing directly to Customer Clarification."
-    );
+    console.log("\n⚠ Missing information detected.");
+
+    console.log("→ Routing to Customer Clarification.");
 
     resolutionOutput = `
 Resolution Status: NOT_EXECUTED
@@ -254,45 +300,41 @@ Reason: Required customer information is missing.
 Verification Status: PENDING
 Resolution Valid: No
 Issue Resolved: No
-Pending Actions: Customer must provide the required information.
+Pending Actions: Customer must provide required information.
 Escalation Required: No
-Reason: The case cannot be resolved until missing information is provided.
+Reason: Missing information.
 Next Agent: Communication Agent
 `;
 
-  } else if (policyDecision.escalated) {
-    console.log(
-      "\n⚠ Policy requires human support."
-    );
 
-    console.log(
-      "→ Routing to Human Support."
-    );
+  } else if (policyDecision.escalated) {
+
+    console.log("\n⚠ Policy requires human support.");
+
+    console.log("→ Routing to Human Support.");
 
     resolutionOutput = `
-Resolution Status: ESCALATED
+Resolution Status: ESCALATION_REQUIRED
 Action: ESCALATE
 Reason: The case requires human support.
 `;
 
     verificationOutput = `
-Verification Status: ESCALATED
+Verification Status: ESCALATION_REQUIRED
 Resolution Valid: No
 Issue Resolved: No
 Pending Actions: Human support investigation required.
 Escalation Required: Yes
-Reason: The case requires human intervention.
+Reason: Human intervention is required.
 Next Agent: Communication Agent
 `;
 
-  } else if (policyDecision.approvalRequired) {
-    console.log(
-      "\n⚠ Human approval required."
-    );
 
-    console.log(
-      "→ Routing to Human Approval."
-    );
+  } else if (policyDecision.approvalRequired) {
+
+    console.log("\n⚠ Human approval required.");
+
+    console.log("→ Routing to Human Approval.");
 
     resolutionOutput = `
 Resolution Status: PENDING_APPROVAL
@@ -305,45 +347,47 @@ Verification Status: PENDING_APPROVAL
 Resolution Valid: No
 Issue Resolved: No
 Pending Actions: Human approval required.
-Escalation Required: Yes
+Escalation Required: No
 Reason: The action cannot proceed without approval.
 Next Agent: Communication Agent
 `;
 
+
   } else {
+
     // ============================================================
     // 5A. RESOLUTION
     // ============================================================
 
-    console.log(
-      "\n✓ Policy allows resolution."
-    );
-
-    console.log(
-      "→ Routing to Resolution Agent."
-    );
+    console.log("\n▶ Running Resolution Agent...");
 
     if (MOCK_MODE) {
-      if (
-        scenario === "VERIFICATION_FAILURE"
-      ) {
-        resolutionOutput =
-          await mockResolutionFailed();
-      } else if (
-        scenario === "VERIFICATION_ALWAYS_FAIL"
-      ) {
-        resolutionOutput =
-          await mockResolutionAlwaysFail();
+
+      if (scenario === "VERIFICATION_FAILURE") {
+
+        resolutionOutput = await mockResolutionFailed();
+
+      } else if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+
+        resolutionOutput = await mockResolutionAlwaysFail();
+
       } else {
-        resolutionOutput =
-          await mockResolutionNormal();
+
+        resolutionOutput = await mockResolutionNormal();
       }
+
     } else {
+
       const result = await run(
+
         resolutionAgent,
+
         `
 Customer Issue:
 ${intakeOutput}
+
+Classification:
+${classificationOutput}
 
 Investigation:
 ${investigationOutput}
@@ -351,41 +395,42 @@ ${investigationOutput}
 Policy:
 ${policyOutput}
 `
+
       );
 
-      resolutionOutput =
-        finalOutputText(result);
+      resolutionOutput = finalOutputText(result);
     }
 
     console.log("\nRESOLUTION OUTPUT:");
     console.log(resolutionOutput);
 
-    console.log(
-      "\n✓ Resolution completed"
-    );
 
     // ============================================================
     // 6. VERIFICATION
     // ============================================================
 
-    console.log(
-      "\n▶ Running Verification Agent..."
-    );
+    console.log("\n▶ Running Verification Agent...");
 
     if (MOCK_MODE) {
+
       if (
         scenario === "VERIFICATION_FAILURE" ||
         scenario === "VERIFICATION_ALWAYS_FAIL"
       ) {
-        verificationOutput =
-          await mockVerificationFailed();
+
+        verificationOutput = await mockVerificationFailed();
+
       } else {
-        verificationOutput =
-          await mockVerificationNormal();
+
+        verificationOutput = await mockVerificationNormal();
       }
+
     } else {
+
       const result = await run(
+
         verificationAgent,
+
         `
 Original Customer Issue:
 ${customerQuery}
@@ -399,32 +444,27 @@ ${policyOutput}
 Resolution:
 ${resolutionOutput}
 `
+
       );
 
-      verificationOutput =
-        finalOutputText(result);
+      verificationOutput = finalOutputText(result);
     }
 
-    console.log(
-      "\nVERIFICATION OUTPUT:"
-    );
+    console.log("\nVERIFICATION OUTPUT:");
     console.log(verificationOutput);
 
-    console.log(
-      "\n✓ Verification completed"
-    );
   }
+
 
   // ============================================================
   // 7. VERIFICATION DECISION
   // ============================================================
 
   let verificationDecision =
-    getVerificationDecision(
-      verificationOutput
-    );
+    getVerificationDecision(verificationOutput);
 
   let replanCount = 0;
+
 
   // ============================================================
   // 8. RE-PLANNING / RETRY LOOP
@@ -432,265 +472,247 @@ ${resolutionOutput}
 
   while (
     verificationDecision.failed &&
+    !verificationDecision.verified &&
     replanCount < MAX_REPLANS &&
-    (scenario === "VERIFICATION_FAILURE" ||
-      scenario === "VERIFICATION_ALWAYS_FAIL")
+    MOCK_MODE &&
+    (
+      scenario === "VERIFICATION_FAILURE" ||
+      scenario === "VERIFICATION_ALWAYS_FAIL"
+    )
   ) {
+
     replanCount++;
 
-    console.log(
-      "\n⚠ Verification FAILED."
-    );
+    console.log("\n⚠ Verification FAILED.");
 
     console.log(
-      `→ Re-planning attempt ${replanCount}/${MAX_REPLANS}...`
+      `→ Re-planning attempt ${replanCount}/${MAX_REPLANS}`
     );
 
-    console.log(
-      "\n→ Retrying Resolution Agent..."
-    );
+    console.log("\n→ Retrying Resolution Agent...");
 
-   if (MOCK_MODE) {
-  if (scenario === "VERIFICATION_ALWAYS_FAIL") {
-    resolutionOutput = await mockResolutionAlwaysFail();
-  } else {
-    resolutionOutput = await mockResolutionRetry();
-  }
-}else {
-      const retryPrompt = `
-The previous resolution attempt failed verification.
 
-Customer Issue:
-${customerQuery}
+    if (scenario === "VERIFICATION_ALWAYS_FAIL") {
 
-Previous Resolution:
-${resolutionOutput}
+      resolutionOutput = await mockResolutionAlwaysFail();
 
-Verification Result:
-${verificationOutput}
+    } else {
 
-Re-plan the resolution and attempt the action again.
-
-Return the updated resolution result.
-`;
-
-      const retryResult = await run(
-        resolutionAgent,
-        retryPrompt
-      );
-
-      resolutionOutput =
-        finalOutputText(retryResult);
+      resolutionOutput = await mockResolutionRetry();
     }
 
-    console.log(
-      "\nRETRY RESOLUTION OUTPUT:"
-    );
 
+    console.log("\nRETRY RESOLUTION OUTPUT:");
     console.log(resolutionOutput);
 
-    // ----------------------------------------------------------
+
     // Verification after retry
-    // ----------------------------------------------------------
 
-    console.log(
-      "\n→ Running Verification Agent again..."
-    );
+    console.log("\n→ Running Verification Agent again...");
 
-    if (MOCK_MODE) {
-      verificationOutput =
-        await mockVerificationRetrySuccess();
+
+    if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+
+      verificationOutput = await mockVerificationAlwaysFail();
+
     } else {
-      const retryVerificationPrompt = `
-Verify the retry resolution.
 
-Customer Issue:
-${customerQuery}
-
-Investigation:
-${investigationOutput}
-
-Policy:
-${policyOutput}
-
-Resolution Retry:
-${resolutionOutput}
-
-Determine whether the issue is now resolved.
-
-Return only the verification result.
-`;
-
-      const retryVerificationResult =
-        await run(
-          verificationAgent,
-          retryVerificationPrompt
-        );
-
-      verificationOutput =
-        finalOutputText(
-          retryVerificationResult
-        );
+      verificationOutput = await mockVerificationRetrySuccess();
     }
 
-    console.log(
-      "\nVERIFICATION AFTER RE-PLAN:"
-    );
-
-    console.log(verificationOutput);
 
     verificationDecision =
-      getVerificationDecision(
-        verificationOutput
-      );
+      getVerificationDecision(verificationOutput);
 
-    console.log(
-      "\nUpdated Verification Decision:"
-    );
 
+    console.log("\nVERIFICATION AFTER RE-PLAN:");
+    console.log(verificationOutput);
+
+    console.log("\nUpdated Verification Decision:");
     console.log(verificationDecision);
 
-    // ----------------------------------------------------------
-    // Stop immediately if retry succeeded
-    // ----------------------------------------------------------
 
     if (verificationDecision.verified) {
-      console.log(
-        "\n✓ Re-planning successful."
-      );
+
+      console.log("\n✓ Re-planning successful.");
 
       console.log(
-        `→ Issue resolved after ${replanCount} attempt(s).`
+        `→ Issue resolved after ${replanCount} retry attempt(s).`
       );
 
       break;
     }
+
   }
 
+
   // ============================================================
-  // 9. MAXIMUM REPLAN LIMIT
+  // 9. DETERMINE FINAL WORKFLOW STATUS
+  // ============================================================
+
+  let finalStatus: string;
+
+  if (policyDecision.missingInformation) {
+
+    finalStatus = "AWAITING_INFORMATION";
+
+  } else if (policyDecision.approvalRequired) {
+
+    finalStatus = "AWAITING_APPROVAL";
+
+  } else if (policyDecision.escalated) {
+
+    finalStatus = "ESCALATION_REQUIRED";
+
+  } else if (
+    verificationDecision.verified &&
+    !verificationDecision.failed &&
+    !verificationDecision.escalated
+  ) {
+
+    finalStatus = MOCK_MODE
+      ? "VERIFIED"
+      : "AWAITING_EXECUTION_VERIFICATION";
+
+  } else if (verificationDecision.escalated) {
+
+    finalStatus = "ESCALATION_REQUIRED";
+
+  } else if (verificationDecision.failed) {
+
+    finalStatus = "FAILED";
+
+  } else {
+
+    finalStatus = "FAILED";
+  }
+
+
+  console.log("\nFINAL WORKFLOW STATUS:");
+  console.log(finalStatus);
+
+
+  // ============================================================
+  // MAXIMUM REPLAN LIMIT
   // ============================================================
 
   if (
     verificationDecision.failed &&
-    replanCount >= MAX_REPLANS &&
-    scenario === "VERIFICATION_FAILURE"
+    replanCount >= MAX_REPLANS
   ) {
-    console.log(
-      "\n🚨 Maximum re-plan attempts reached."
-    );
 
-    console.log(
-      "→ Escalating to Human Support."
-    );
+    console.log("\n🚨 Maximum re-plan attempts reached.");
+
+    finalStatus = "FAILED";
 
     resolutionOutput = `
-Resolution Status: ESCALATED
-Action: ESCALATE
-Reason: Maximum automated resolution attempts were unsuccessful.
+Resolution Status: FAILED
+Action: NO_VALID_RESOLUTION
+Reason: All automated resolution attempts were unsuccessful.
 `;
 
     verificationOutput = `
-Verification Status: ESCALATED
+Verification Status: FAILED
 Resolution Valid: No
 Issue Resolved: No
-Pending Actions: Human support required.
-Escalation Required: Yes
-Reason: Automated resolution failed after ${MAX_REPLANS} attempts.
+Reason: Resolution failed after ${MAX_REPLANS} retries.
 Next Agent: Communication Agent
 `;
 
-    verificationDecision = {
-      verified: false,
-      failed: false,
-      escalated: true,
-    };
   }
 
-  // ============================================================
-  // FINAL VERIFICATION DECISION
-  // ============================================================
 
-  console.log(
-    "\nFinal Verification Decision:"
-  );
-
+  console.log("\nFinal Verification Decision:");
   console.log(verificationDecision);
+
 
   // ============================================================
   // 10. COMMUNICATION
   // ============================================================
 
-  console.log(
-    "\n▶ Running Communication Agent..."
-  );
+  console.log("\n▶ Running Communication Agent...");
 
   let communicationOutput: string;
 
   if (MOCK_MODE) {
 
-    /*
-     * IMPORTANT:
-     *
-     * Communication is based on the FINAL workflow state,
-     * not the original scenario.
-     *
-     * Priority:
-     * 1. VERIFIED
-     * 2. ESCALATED
-     * 3. MISSING INFORMATION
-     * 4. HUMAN APPROVAL
-     */
+    if (finalStatus === "VERIFIED") {
 
-    if (verificationDecision.verified) {
       communicationOutput =
         await mockCommunicationNormal();
 
-    } else if (verificationDecision.escalated) {
+    } else if (finalStatus === "ESCALATED") {
+
       communicationOutput =
         await mockCommunicationEscalation();
 
-    } else if (
-      scenario === "MISSING_INFORMATION"
-    ) {
+    } else if (finalStatus === "AWAITING_INFORMATION") {
+
       communicationOutput =
         await mockCommunicationMissingInformation();
 
-    } else if (
-      scenario === "HUMAN_APPROVAL"
-    ) {
+    } else if (finalStatus === "AWAITING_APPROVAL") {
+
       communicationOutput =
         await mockCommunicationHumanApproval();
 
+    } else if (finalStatus === "ESCALATION_REQUIRED") {
+
+      communicationOutput = `
+Your case requires further assistance from a human
+support representative. It has not yet been resolved.
+`;
+
     } else {
-      communicationOutput =
-        await mockCommunicationEscalation();
+
+      communicationOutput = `
+We sincerely apologize, but we were unable to resolve
+your issue after multiple automated attempts.
+
+Your issue remains unresolved. Please contact our
+customer support team for further assistance.
+
+Thank you for your patience and understanding.
+`;
+
     }
 
   } else {
 
     const communicationPrompt = `
-Customer Issue:
+
+Original Customer Issue:
 ${customerQuery}
+
+Investigation Findings:
+${investigationOutput}
 
 Resolution Result:
 ${resolutionOutput}
 
-Final Verification Result:
+Verification Result:
 ${verificationOutput}
 
-Final Verification Decision:
-${JSON.stringify(verificationDecision)}
+Final Workflow Status:
+${finalStatus}
 
 Provide the final customer-facing response.
 
 Rules:
-- If the issue is verified, tell the customer it has been resolved.
-- If human support is required, tell the customer the case has been escalated.
-- If information is missing, ask the customer for it.
-- If approval is required, tell the customer that approval is pending.
-- Never claim that an action was completed unless verification confirms it.
-- Do not expose internal agent reasoning.
+
+- If VERIFIED, confirm the verified resolution.
+- If FAILED, clearly explain that the issue remains unresolved.
+- If AWAITING_INFORMATION, ask for the missing information.
+- If AWAITING_APPROVAL, explain that approval is pending.
+- If ESCALATION_REQUIRED, explain that human support is required.
+- If AWAITING_EXECUTION_VERIFICATION, explain that completion
+  has not yet been confirmed.
+- Never claim that escalation or execution has occurred
+  unless independently confirmed.
+- Never invent customer information.
+- Do not expose internal reasoning.
+- Use simple, polite and professional language.
+
 `;
 
     const result = await run(
@@ -698,43 +720,47 @@ Rules:
       communicationPrompt
     );
 
-    communicationOutput =
-      finalOutputText(result);
+    communicationOutput = finalOutputText(result);
   }
 
-  console.log(
-    "\nFINAL RESPONSE:"
-  );
 
+  console.log("\nFINAL RESPONSE:");
   console.log(communicationOutput);
 
-  console.log(
-    "\n✓ Communication completed"
-  );
+  console.log("\n✓ Communication completed");
+
 
   // ============================================================
   // WORKFLOW COMPLETE
   // ============================================================
 
-  console.log(
-    "\n=============================="
-  );
+  console.log("\n==============================");
+  console.log("       WORKFLOW COMPLETE");
+  console.log("==============================");
 
-  console.log(
-    "       WORKFLOW COMPLETE"
-  );
-
-  console.log(
-    "=============================="
-  );
 
   return {
+
+    customerId,
+
     intakeOutput,
+
     classificationOutput,
+
     investigationOutput,
+
     policyOutput,
+
     resolutionOutput,
+
     verificationOutput,
+
     communicationOutput,
+
+    finalStatus,
+
+    replanCount,
+
   };
+
 }

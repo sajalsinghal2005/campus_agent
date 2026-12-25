@@ -22,7 +22,7 @@ async function main() {
   const customerQuery =
     "The resolution should always fail until maximum retry.";
 
-  const result = await runSupportWorkflow(customerQuery);
+  const result = await runSupportWorkflow(customerQuery, "CUS101");
 
   console.log("\n===== FINAL RESPONSE =====");
   console.log(result.communicationOutput);
