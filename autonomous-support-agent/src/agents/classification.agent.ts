@@ -3,8 +3,6 @@ import { Agent } from "@openai/agents";
 export const classificationAgent = new Agent({
   name: "Classification Agent",
 
-  model: "openrouter/free",
-
   modelSettings: {
     maxTokens: 1000,
   },

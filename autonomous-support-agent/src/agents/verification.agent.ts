@@ -3,8 +3,6 @@ import { Agent } from "@openai/agents";
 export const verificationAgent = new Agent({
   name: "Verification Agent",
 
-  model: "openrouter/free",
-
   modelSettings: {
     maxTokens: 700,
   },

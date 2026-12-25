@@ -3,8 +3,6 @@ import { Agent } from "@openai/agents";
 export const intakeAgent = new Agent({
   name: "Intake Agent",
 
-  model: "openrouter/free",
-
   modelSettings: {
     maxTokens: 1000,
   },

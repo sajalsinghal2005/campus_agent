@@ -3,8 +3,6 @@ import { Agent } from "@openai/agents";
 export const communicationAgent = new Agent({
   name: "Communication Agent",
 
-  model: "openrouter/free",
-
   modelSettings: {
     maxTokens: 700,
   },
