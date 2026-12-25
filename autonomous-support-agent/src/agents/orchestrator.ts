@@ -497,10 +497,13 @@ Return the updated resolution result.
       "\n→ Running Verification Agent again..."
     );
 
-    if (MOCK_MODE) {
-      verificationOutput =
-        await mockVerificationRetrySuccess();
-    } else {
+  if (MOCK_MODE) {
+  if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+    verificationOutput = await mockVerificationAlwaysFail();
+  } else {
+    verificationOutput = await mockVerificationRetrySuccess();
+  }
+} else {
       const retryVerificationPrompt = `
 Verify the retry resolution.
 
@@ -574,7 +577,8 @@ Return only the verification result.
   if (
     verificationDecision.failed &&
     replanCount >= MAX_REPLANS &&
-    scenario === "VERIFICATION_FAILURE"
+    scenario === "VERIFICATION_FAILURE"||
+    scenario === "VERIFICATION_ALWAYS_FAIL"
   ) {
     console.log(
       "\n🚨 Maximum re-plan attempts reached."
