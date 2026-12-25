@@ -59,6 +59,12 @@ const getCustomerOrders = tool({
 export const investigationAgent = new Agent<CustomerContext>({
     name: "Investigation Agent",
 
+    model: "nvidia/nemotron-3.5-super-vl:free",
+
+    modelSettings: {
+        maxTokens: 700,
+    },
+
     instructions: `
         You are the Investigation Agent of an autonomous
         customer support system.

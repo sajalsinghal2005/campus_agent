@@ -1,18 +1,28 @@
-import { run } from "@openai/agents";
-import { intakeAgent } from "./agents/inake.agent.ts";
+import {
+  setDefaultOpenAIClient,
+  setTracingDisabled,
+  setOpenAIAPI,
+} from "@openai/agents";
+
+import OpenAI from "openai";
+import { runSupportWorkflow } from "./agents/orchestrator.js";
+
+const client = new OpenAI({
+  baseURL: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
+});
+
+setDefaultOpenAIClient(client);
+
+setOpenAIAPI("chat_completions");
+
+setTracingDisabled(true);
 
 async function main() {
-
   const customerQuery =
-    "My order has not arrived and it was supposed to arrive yesterday.";
+  "The resolution should always fail until maximum retry.";
 
-  const result = await run(
-    intakeAgent,
-    customerQuery
-  );
-
-  console.log("\n===== INTAKE AGENT =====");
-  console.log(result.finalOutput);
+  await runSupportWorkflow(customerQuery);
 }
 
 main().catch(console.error);
