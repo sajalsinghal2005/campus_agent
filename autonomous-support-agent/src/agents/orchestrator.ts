@@ -515,9 +515,28 @@ ${resolutionOutput}
 
       verificationOutput = await mockVerificationAlwaysFail();
 
-    } else {
+} else if (MOCK_MODE) {
 
       verificationOutput = await mockVerificationRetrySuccess();
+
+    } else {
+
+      const retryVerificationPrompt = `
+Verify the retry resolution.
+
+Customer Issue:
+${customerQuery}
+
+Resolution:
+${resolutionOutput}
+`;
+
+      const retryVerificationResult = await run(
+        verificationAgent,
+        retryVerificationPrompt
+      );
+
+      verificationOutput = finalOutputText(retryVerificationResult);
     }
 
 
@@ -596,10 +615,10 @@ ${resolutionOutput}
   // MAXIMUM REPLAN LIMIT
   // ============================================================
 
-  if (
-    verificationDecision.failed &&
-    replanCount >= MAX_REPLANS
-  ) {
+if (
+  verificationDecision.failed &&
+  replanCount >= MAX_REPLANS
+) {
 
     console.log("\n🚨 Maximum re-plan attempts reached.");
 
