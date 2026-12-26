@@ -1,3 +1,4 @@
+import "dotenv/config";
 import {
   setDefaultOpenAIClient,
   setTracingDisabled,
@@ -13,14 +14,12 @@ const client = new OpenAI({
 });
 
 setDefaultOpenAIClient(client);
-
 setOpenAIAPI("chat_completions");
-
 setTracingDisabled(true);
 
 async function main() {
   const customerQuery =
-    "The resolution should always fail until maximum retry.";
+    "My delivery is delayed.";
 
   const result = await runSupportWorkflow(customerQuery, "CUS101");
 

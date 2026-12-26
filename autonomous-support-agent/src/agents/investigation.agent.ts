@@ -1,10 +1,7 @@
 import { Agent } from "@openai/agents";
 
-import {
-    getCustomerOrders,
-    type CustomerContext
-} from "../tools/order.tool.js";
-
+import { getCustomerOrders } from "../tools/order.tool.js";
+import { getCustomerProfile, type CustomerContext } from "../tools/customer.tool.js";
 // Investigation Agent
 export const investigationAgent = new Agent<CustomerContext>({
     name: "Investigation Agent",
@@ -29,6 +26,15 @@ export const investigationAgent = new Agent<CustomerContext>({
         Request clarification if multiple orders match.
         Do not modify any records
         
+        Use the Customer Profile tool when customer identity,
+        account status, or customer details are required.
+
+        Use the Order tool when order, payment, delivery,
+        or product information is required.
+
+        When investigating an order or delivery issue,
+        retrieve both customer profile and relevant order information
+        when necessary.
         Your responsibilities are:
 
         1. Analyze the customer issue received from the Intake Agent.
@@ -53,5 +59,8 @@ export const investigationAgent = new Agent<CustomerContext>({
         - Missing information
     `,
 
-    tools: [getCustomerOrders]
+    tools: [
+    getCustomerOrders,
+    getCustomerProfile
+]
 });

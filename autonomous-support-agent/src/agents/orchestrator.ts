@@ -7,7 +7,7 @@ import { policyAgent } from "./policy.agent.js";
 import { resolutionAgent } from "./resolution.agent.js";
 import { verificationAgent } from "./verification.agent.js";
 import { communicationAgent } from "./communication.agent.js";
-
+import { executionAgent } from "./execution.agent.js";
 import {
   mockIntake,
   mockClassification,
@@ -65,8 +65,9 @@ function getPolicyDecision(policyOutput: string) {
     !lower.includes("missing information: none");
 
   const escalated =
-    lower.includes("escalated") ||
-    lower.includes("human support");
+    lower.includes("policy status: escalate") ||
+    lower.includes("next agent: human support") ||
+    lower.includes("allowed action: none");
 
   return {
     approvalRequired,
@@ -278,6 +279,7 @@ Do not fabricate customer or order records.
 
   let resolutionOutput = "";
   let verificationOutput = "";
+  let executionOutput = "";
 
 
   // ============================================================
@@ -404,7 +406,53 @@ ${policyOutput}
     console.log("\nRESOLUTION OUTPUT:");
     console.log(resolutionOutput);
 
+  // ============================================================
+// 5B. EXECUTION
+// ============================================================
 
+console.log("\n▶ Running Execution Agent...");
+
+let executionOutput: string;
+
+if (MOCK_MODE) {
+
+  executionOutput = resolutionOutput;
+
+} else {
+
+  const result = await run(
+    executionAgent,
+
+    `
+Customer Issue:
+${customerQuery}
+
+Classification:
+${classificationOutput}
+
+Investigation:
+${investigationOutput}
+
+Policy:
+${policyOutput}
+
+Resolution:
+${resolutionOutput}
+
+,
+  {
+    context: {
+      customerId,
+    },
+  }
+`
+  );
+
+    executionOutput = finalOutputText(result);
+}
+
+console.log("\nEXECUTION OUTPUT:");
+console.log(executionOutput);
     // ============================================================
     // 6. VERIFICATION
     // ============================================================
@@ -443,6 +491,9 @@ ${policyOutput}
 
 Resolution:
 ${resolutionOutput}
+
+Execution:
+${executionOutput}
 `
 
       );

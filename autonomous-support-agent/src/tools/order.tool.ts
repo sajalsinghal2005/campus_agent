@@ -1,9 +1,8 @@
 import { tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
+import type { CustomerContext } from "../types/context.js";
 
-export interface CustomerContext {
-    customerId: string;
-}
+
 
 const orders = [
     {
