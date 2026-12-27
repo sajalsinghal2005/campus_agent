@@ -658,8 +658,7 @@ ${resolutionOutput}
   }
 
 
-  console.log("\nFINAL WORKFLOW STATUS:");
-  console.log(finalStatus);
+
 
 
   // ============================================================
@@ -672,22 +671,30 @@ if (
 ) {
 
     console.log("\n🚨 Maximum re-plan attempts reached.");
+      console.log("→ Escalating to Human Support.");
+      finalStatus = "ESCALATION_REQUIRED";
 
-    finalStatus = "FAILED";
-
-    resolutionOutput = `
-Resolution Status: FAILED
-Action: NO_VALID_RESOLUTION
-Reason: All automated resolution attempts were unsuccessful.
+  resolutionOutput = `
+Resolution Status: ESCALATED
+Action: ESCALATE
+Reason: Maximum automated resolution attempts were unsuccessful.
 `;
 
-    verificationOutput = `
-Verification Status: FAILED
+  verificationOutput = `
+Verification Status: ESCALATED
 Resolution Valid: No
 Issue Resolved: No
-Reason: Resolution failed after ${MAX_REPLANS} retries.
+Pending Actions: Human support required.
+Escalation Required: Yes
+Reason: Automated resolution failed after ${MAX_REPLANS} attempts.
 Next Agent: Communication Agent
 `;
+
+ verificationDecision = {
+    verified: false,
+    failed: false,
+    escalated: true,
+  };
 
   }
 
