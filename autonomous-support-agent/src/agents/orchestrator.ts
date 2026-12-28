@@ -636,7 +636,9 @@ does not provide.
   }
 
 
-  // ============================================================
+ 
+
+    // ============================================================
   // 7. VERIFICATION DECISION
   // ============================================================
 
@@ -653,12 +655,8 @@ does not provide.
   while (
     verificationDecision.failed &&
     !verificationDecision.verified &&
-    replanCount < MAX_REPLANS &&
-    MOCK_MODE &&
-    (
-      scenario === "VERIFICATION_FAILURE" ||
-      scenario === "VERIFICATION_ALWAYS_FAIL"
-    )
+    !verificationDecision.escalated &&
+    replanCount < MAX_REPLANS
   ) {
 
     replanCount++;
@@ -672,13 +670,70 @@ does not provide.
     console.log("\n→ Retrying Resolution Agent...");
 
 
-    if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+    // ==========================================================
+    // RETRY RESOLUTION
+    // ==========================================================
 
-      resolutionOutput = await mockResolutionAlwaysFail();
+    if (MOCK_MODE) {
+
+      if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+
+        resolutionOutput =
+          await mockResolutionAlwaysFail();
+
+      } else {
+
+        resolutionOutput =
+          await mockResolutionRetry();
+
+      }
 
     } else {
 
-      resolutionOutput = await mockResolutionRetry();
+      const retryResolutionResult = await run(
+        resolutionAgent,
+
+        `
+You are retrying an unsuccessful customer support resolution.
+
+The previous verification failed.
+
+Your job is to create a corrected resolution plan.
+
+Original Customer Issue:
+${customerQuery}
+
+Classification:
+${classificationOutput}
+
+Investigation:
+${investigationOutput}
+
+Policy:
+${policyOutput}
+
+Previous Resolution:
+${resolutionOutput}
+
+Previous Verification:
+${verificationOutput}
+
+Important rules:
+
+- Re-evaluate the failed resolution.
+- Do not invent customer or order information.
+- Respect the policy decision.
+- Do not execute any action yourself.
+- Select a safe resolution.
+- If the issue cannot be safely resolved, choose escalation.
+- If information is missing, request the required information.
+
+Return a clear resolution plan.
+`
+      );
+
+      resolutionOutput =
+        finalOutputText(retryResolutionResult);
     }
 
 
@@ -686,54 +741,235 @@ does not provide.
     console.log(resolutionOutput);
 
 
-    // Verification after retry
+    // ==========================================================
+    // RETRY EXECUTION
+    // ==========================================================
 
-    console.log("\n→ Running Verification Agent again...");
+    const retryOrderId =
+      extractOrderId(investigationOutput);
+
+    const retryApprovedAction =
+      extractResolutionAction(resolutionOutput);
+
+    console.log("\nRETRY ORDER ID:");
+    console.log(retryOrderId);
+
+    console.log("\nRETRY APPROVED ACTION:");
+    console.log(retryApprovedAction);
+
+    console.log("\n→ Retrying Execution Agent...");
 
 
-    if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+    if (MOCK_MODE) {
 
-      verificationOutput = await mockVerificationAlwaysFail();
+      if (
+        retryApprovedAction ===
+        "RESOLVE_DELIVERY_DELAY"
+      ) {
 
-} else if (MOCK_MODE) {
+        const retryExecutionResult =
+          await executeDeliveryDelay(
+            retryOrderId,
+            customerId
+          );
 
-      verificationOutput = await mockVerificationRetrySuccess();
+        executionOutput = `
+Execution Status: ${
+          retryExecutionResult.success
+            ? "SUCCESS"
+            : "FAILED"
+        }
+Action: ${retryApprovedAction}
+Result: ${retryExecutionResult.message}
+Tool: resolve_delivery_delay
+Order ID: ${
+          retryExecutionResult.orderId ?? "UNKNOWN"
+        }
+Status: ${
+          retryExecutionResult.status ?? "FAILED"
+        }
+`;
+
+      } else {
+
+        executionOutput = `
+Execution Status: FAILED
+Action: ${retryApprovedAction}
+Result: Action is not supported in mock execution.
+`;
+      }
+
+    } else {
+
+      const retryExecutionResult = await run(
+        executionAgent,
+
+        `
+Customer Issue:
+${customerQuery}
+
+Classification:
+${classificationOutput}
+
+Investigation:
+${investigationOutput}
+
+Policy:
+${policyOutput}
+
+Resolution:
+${resolutionOutput}
+
+Approved Action:
+${retryApprovedAction}
+
+EXECUTION CONTEXT:
+
+Customer ID: ${customerId}
+Order ID: ${retryOrderId}
+
+IMPORTANT:
+
+For RESOLVE_DELIVERY_DELAY, call the
+resolve_delivery_delay tool using exactly:
+
+orderId: ${retryOrderId}
+customerId: ${customerId}
+
+Do not infer these values.
+Do not request these values.
+They are explicitly provided by the orchestrator.
+`,
+        {
+          context: {
+            customerId: customerId,
+          },
+        }
+      );
+
+      executionOutput =
+        finalOutputText(retryExecutionResult);
+    }
+
+
+    console.log("\nRETRY EXECUTION OUTPUT:");
+    console.log(executionOutput);
+
+
+    // ==========================================================
+    // RETRY VERIFICATION
+    // ==========================================================
+
+    console.log(
+      "\n→ Running Verification Agent again..."
+    );
+
+
+    if (MOCK_MODE) {
+
+      if (
+        scenario ===
+        "VERIFICATION_ALWAYS_FAIL"
+      ) {
+
+        verificationOutput =
+          await mockVerificationAlwaysFail();
+
+      } else {
+
+        verificationOutput =
+          await mockVerificationRetrySuccess();
+      }
 
     } else {
 
       const retryVerificationPrompt = `
-Verify the retry resolution.
 
-Customer Issue:
+Verify the retry execution.
+
+Original Customer Issue:
 ${customerQuery}
 
-Resolution:
+Investigation Result:
+${investigationOutput}
+
+Policy Decision:
+${policyOutput}
+
+Approved Resolution:
 ${resolutionOutput}
+
+Execution Result:
+${executionOutput}
+
+IMPORTANT:
+
+The Execution Result is the authoritative evidence
+of whether the approved action was actually executed.
+
+Verify only the information provided.
+
+Do not invent evidence.
+
+Do not require information that the execution
+result does not provide.
+
+Return:
+
+Verification Status:
+Resolution Valid:
+Issue Resolved:
+Pending Actions:
+Escalation Required:
+Reason:
+Next Agent:
 `;
 
-      const retryVerificationResult = await run(
-        verificationAgent,
-        retryVerificationPrompt
-      );
+      const retryVerificationResult =
+        await run(
+          verificationAgent,
+          retryVerificationPrompt
+        );
 
-      verificationOutput = finalOutputText(retryVerificationResult);
+      verificationOutput =
+        finalOutputText(
+          retryVerificationResult
+        );
     }
 
 
     verificationDecision =
-      getVerificationDecision(verificationOutput);
+      getVerificationDecision(
+        verificationOutput
+      );
 
 
-    console.log("\nVERIFICATION AFTER RE-PLAN:");
-    console.log(verificationOutput);
+    console.log(
+      "\nVERIFICATION AFTER RE-PLAN:"
+    );
 
-    console.log("\nUpdated Verification Decision:");
-    console.log(verificationDecision);
+    console.log(
+      verificationOutput
+    );
+
+    console.log(
+      "\nUpdated Verification Decision:"
+    );
+
+    console.log(
+      verificationDecision
+    );
 
 
-    if (verificationDecision.verified) {
+    if (
+      verificationDecision.verified &&
+      !verificationDecision.failed &&
+      !verificationDecision.escalated
+    ) {
 
-      console.log("\n✓ Re-planning successful.");
+      console.log(
+        "\n✓ Re-planning successful."
+      );
 
       console.log(
         `→ Issue resolved after ${replanCount} retry attempt(s).`
@@ -742,6 +978,17 @@ ${resolutionOutput}
       break;
     }
 
+
+    if (
+      verificationDecision.escalated
+    ) {
+
+      console.log(
+        "\n⚠ Retry resulted in escalation."
+      );
+
+      break;
+    }
   }
 
 
@@ -751,17 +998,21 @@ ${resolutionOutput}
 
   let finalStatus: string;
 
+
   if (policyDecision.missingInformation) {
 
-    finalStatus = "AWAITING_INFORMATION";
+    finalStatus =
+      "AWAITING_INFORMATION";
 
   } else if (policyDecision.approvalRequired) {
 
-    finalStatus = "AWAITING_APPROVAL";
+    finalStatus =
+      "AWAITING_APPROVAL";
 
   } else if (policyDecision.escalated) {
 
-    finalStatus = "ESCALATION_REQUIRED";
+    finalStatus =
+      "ESCALATION_REQUIRED";
 
   } else if (
     verificationDecision.verified &&
@@ -769,45 +1020,62 @@ ${resolutionOutput}
     !verificationDecision.escalated
   ) {
 
-    finalStatus = "VERIFIED";
+    finalStatus =
+      "VERIFIED";
 
-  } else if (verificationDecision.escalated) {
+  } else if (
+    verificationDecision.escalated
+  ) {
 
-    finalStatus = "ESCALATION_REQUIRED";
+    finalStatus =
+      "ESCALATION_REQUIRED";
 
-  } else if (verificationDecision.failed) {
+  } else if (
+    verificationDecision.failed
+  ) {
 
-    finalStatus = "FAILED";
+    finalStatus =
+      "FAILED";
 
   } else {
 
-    finalStatus = "FAILED";
+    finalStatus =
+      "FAILED";
   }
-
-
-
 
 
   // ============================================================
   // MAXIMUM REPLAN LIMIT
   // ============================================================
 
-if (
-  verificationDecision.failed &&
-  replanCount >= MAX_REPLANS
-) {
+  if (
+    verificationDecision.failed &&
+    !verificationDecision.verified &&
+    !verificationDecision.escalated &&
+    replanCount >= MAX_REPLANS
+  ) {
 
-    console.log("\n🚨 Maximum re-plan attempts reached.");
-      console.log("→ Escalating to Human Support.");
-      finalStatus = "ESCALATION_REQUIRED";
+    console.log(
+      "\n🚨 Maximum re-plan attempts reached."
+    );
 
-  resolutionOutput = `
+    console.log(
+      "→ Escalating to Human Support."
+    );
+
+
+    finalStatus =
+      "ESCALATION_REQUIRED";
+
+
+    resolutionOutput = `
 Resolution Status: ESCALATED
 Action: ESCALATE
 Reason: Maximum automated resolution attempts were unsuccessful.
 `;
 
-  verificationOutput = `
+
+    verificationOutput = `
 Verification Status: ESCALATED
 Resolution Valid: No
 Issue Resolved: No
@@ -817,18 +1085,22 @@ Reason: Automated resolution failed after ${MAX_REPLANS} attempts.
 Next Agent: Communication Agent
 `;
 
- verificationDecision = {
-    verified: false,
-    failed: false,
-    escalated: true,
-  };
 
+    verificationDecision = {
+      verified: false,
+      failed: false,
+      escalated: true,
+    };
   }
 
 
-  console.log("\nFinal Verification Decision:");
-  console.log(verificationDecision);
+  console.log(
+    "\nFinal Verification Decision:"
+  );
 
+  console.log(
+    verificationDecision
+  );
 
   // ============================================================
   // 10. COMMUNICATION
