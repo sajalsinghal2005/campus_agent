@@ -653,11 +653,14 @@ does not provide.
   // ============================================================
 
   while (
-    verificationDecision.failed &&
-    !verificationDecision.verified &&
-    !verificationDecision.escalated &&
-    replanCount < MAX_REPLANS
-  ) {
+  verificationDecision.failed &&
+  !verificationDecision.verified &&
+  !verificationDecision.escalated &&
+  !policyDecision.missingInformation &&
+  !policyDecision.approvalRequired &&
+  !policyDecision.escalated &&
+  replanCount < MAX_REPLANS
+) {
 
     replanCount++;
 
