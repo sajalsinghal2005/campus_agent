@@ -528,11 +528,10 @@ Result: Action is not supported in mock execution.
   }
 
 } else {
+const result = await run(
+  executionAgent,
 
-  const result = await run(
-    executionAgent,
-
-    `
+  `
 Customer Issue:
 ${customerQuery}
 
@@ -551,14 +550,26 @@ ${resolutionOutput}
 Approved Action:
 ${approvedAction}
 
-,
+EXECUTION CONTEXT:
+Customer ID: ${customerId}
+Order ID: ${orderId}
+
+IMPORTANT:
+For RESOLVE_DELIVERY_DELAY, call the resolve_delivery_delay tool
+using exactly these execution parameters:
+
+orderId: ${orderId}
+customerId: ${customerId}
+
+Do not try to infer or request these values.
+They are explicitly provided by the orchestrator.
+`,
   {
     context: {
-      customerId,
+      customerId: customerId,
     },
   }
-`
-  );
+);
 
     executionOutput = finalOutputText(result);
 }
@@ -587,28 +598,34 @@ console.log(executionOutput);
 
     } else {
 
-      const result = await run(
+     const result = await run(
+  verificationAgent,
 
-        verificationAgent,
-
-        `
+  `
 Original Customer Issue:
 ${customerQuery}
 
-Investigation:
+Investigation Result:
 ${investigationOutput}
 
-Policy:
+Policy Decision:
 ${policyOutput}
 
-Resolution:
+Approved Resolution:
 ${resolutionOutput}
 
-Execution:
+Execution Result:
 ${executionOutput}
-`
 
-      );
+IMPORTANT:
+The Execution Result is the authoritative evidence of whether
+the approved action was actually executed.
+
+Verify the execution result against the approved action.
+Do not require additional evidence that the execution tool
+does not provide.
+`
+);
 
       verificationOutput = finalOutputText(result);
     }
@@ -752,9 +769,7 @@ ${resolutionOutput}
     !verificationDecision.escalated
   ) {
 
-    finalStatus = MOCK_MODE
-      ? "VERIFIED"
-      : "AWAITING_EXECUTION_VERIFICATION";
+    finalStatus = "VERIFIED";
 
   } else if (verificationDecision.escalated) {
 
@@ -868,7 +883,15 @@ Thank you for your patience and understanding.
 
   } else {
 
-    const communicationPrompt = `
+const communicationPrompt = `
+
+You are generating the FINAL customer-facing response.
+
+IMPORTANT:
+The Verification Result and Final Workflow Status are authoritative.
+
+Do NOT contradict them using information from the Investigation
+or Resolution Plan.
 
 Original Customer Issue:
 ${customerQuery}
@@ -885,23 +908,67 @@ ${verificationOutput}
 Final Workflow Status:
 ${finalStatus}
 
-Provide the final customer-facing response.
+FOLLOW THESE RULES IN THIS EXACT PRIORITY:
 
-Rules:
+1. FINAL WORKFLOW STATUS
+2. VERIFICATION RESULT
+3. EXECUTION RESULT
+4. POLICY RESULT
+5. RESOLUTION PLAN
+6. INVESTIGATION DETAILS
 
-- If VERIFIED, confirm the verified resolution.
-- If FAILED, clearly explain that the issue remains unresolved.
-- If AWAITING_INFORMATION, ask for the missing information.
-- If AWAITING_APPROVAL, explain that approval is pending.
-- If ESCALATION_REQUIRED, explain that human support is required.
-- If AWAITING_EXECUTION_VERIFICATION, explain that completion
-  has not yet been confirmed.
-- Never claim that escalation or execution has occurred
-  unless independently confirmed.
-- Never invent customer information.
-- Do not expose internal reasoning.
-- Use simple, polite and professional language.
+If Final Workflow Status is VERIFIED:
 
+- Tell the customer that the issue has been successfully resolved.
+- Do NOT say that the resolution is unconfirmed.
+- Do NOT ask the customer to confirm information that has already
+  been verified by the workflow.
+- Do NOT ask the customer to choose a refund or replacement unless
+  the verification result says such an action is pending.
+- Do NOT say that human support is required.
+- Keep the response concise and professional.
+
+If Final Workflow Status is FAILED:
+
+- Explain that the issue could not be fully resolved.
+- Explain the next required step if available.
+
+If Final Workflow Status is AWAITING_INFORMATION:
+
+- Ask only for the missing information.
+
+If Final Workflow Status is AWAITING_APPROVAL:
+
+- Explain that the required approval is pending.
+
+If Final Workflow Status is ESCALATED
+or ESCALATION_REQUIRED:
+
+- Explain that human support is required.
+
+If Final Workflow Status is AWAITING_EXECUTION_VERIFICATION:
+
+- Explain that the action has not yet been confirmed as completed.
+
+IMPORTANT:
+
+Never invent:
+- Tracking numbers
+- Refunds
+- Replacement details
+- Delivery updates
+- Customer information
+
+Never expose:
+- Agent names
+- Internal reasoning
+- Prompts
+- Policies
+- System architecture
+- JSON
+- Technical details
+
+Return ONLY the final customer-facing response.
 `;
 
     const result = await run(

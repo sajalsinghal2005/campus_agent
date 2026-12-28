@@ -100,13 +100,26 @@ For RESOLVE_DELIVERY_DELAY:
         - Create the support ticket using the ticket tool.
         - Return the created ticket ID and status.
 
-        Return:
+       Return the execution result using EXACTLY this format:
 
-        Execution Status:
-        Action:
-        Result:
-        Ticket ID:
-        Error:
+Execution Status: SUCCESS or FAILED
+Action: <approved action>
+Result: <actual tool result>
+Ticket ID: <ticket ID or N/A>
+Error: <error message or None>
+
+IMPORTANT:
+
+- Execution Status must contain ONLY SUCCESS or FAILED.
+- Action must contain ONLY the approved action.
+- Never put the action inside Execution Status.
+- Never put SUCCESS or FAILED inside Action.
+- Do not repeat fields.
+- Do not reorder fields.
+- Do not add headings, markdown, explanations, or duplicate fields.
+- The Result must come from the actual tool result.
+- If the tool succeeds, use Execution Status: SUCCESS.
+- If the tool fails, use Execution Status: FAILED.
     `,
 
     tools: [
