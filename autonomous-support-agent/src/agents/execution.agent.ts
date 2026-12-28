@@ -3,6 +3,10 @@ import type { CustomerContext } from "../types/context.js";
 import { getCustomerOrders } from "../tools/order.tool.js";
 import { getCustomerProfile } from "../tools/customer.tool.js";
 import { createTicket } from "../tools/ticket.tool.js";
+import {
+  resolveDeliveryDelay,
+  executeDeliveryDelay
+} from "../tools/resolution.tool.js";
 
 export const executionAgent = new Agent<CustomerContext>({
     name: "Execution Agent",
@@ -26,16 +30,34 @@ export const executionAgent = new Agent<CustomerContext>({
         2. Investigation result
         3. Policy decision
         4. Resolution plan
+        5. Approved Action
+The Approved Action is authoritative.
+
+You MUST execute only the Approved Action.
+
+Do not choose a different action yourself.
+
+Do not change, reinterpret, or replace the Approved Action.
+
+If the Approved Action is UNKNOWN, missing, or conflicts with
+the Policy decision, do not execute any action.
+
+Return an execution failure and explain the reason.
 
         Your responsibilities:
 
-        - Execute the approved support action.
-        - Use available tools to retrieve required information.
-        - Create a support ticket when CREATE_SUPPORT_TICKET
-          is the approved action.
-        - Verify that required information is available before
-          executing an action.
-        - Return the result of the executed action.
+- Execute ONLY the exact action provided as the Approved Action.
+- Do not select, reinterpret, replace, or invent another action.
+- Treat the Approved Action as the authoritative execution instruction.
+- If the Approved Action cannot be executed with the available tools,
+  report the execution failure.
+- Do not perform actions that are not explicitly specified.
+        - The Approved Action must match the action in the Resolution Plan.
+        - If they do not match, do not execute the action.
+        - Report: "Action mismatch between Resolution Agent and Execution Agent."
+        - Never independently decide the correct resolution.
+- Return the result of the requested action.
+
 
         Rules:
 
@@ -47,6 +69,30 @@ export const executionAgent = new Agent<CustomerContext>({
         - If a tool fails, clearly report the failure.
         - Do not make new policy decisions.
         - Do not communicate directly with the customer.
+For RESOLVE_DELIVERY_DELAY:
+
+- The Approved Action MUST be exactly:
+  RESOLVE_DELIVERY_DELAY
+
+- Extract the relevant order ID from the Investigation result.
+
+- Use the customer ID provided in the execution context.
+
+- Call the resolve_delivery_delay tool with BOTH:
+  - orderId
+  - customerId
+
+- Do NOT simulate the result.
+
+- Do NOT write a successful execution result yourself.
+
+- The tool result is the authoritative execution result.
+
+- If the tool returns success, report the successful result.
+
+- If the tool returns failure, report the failure.
+
+- Never call the tool when the Approved Action is different.
 
         For CREATE_SUPPORT_TICKET:
         - Use the customer information and investigation result.
@@ -66,6 +112,7 @@ export const executionAgent = new Agent<CustomerContext>({
     tools: [
         getCustomerOrders,
         getCustomerProfile,
-        createTicket
+        createTicket,
+        resolveDeliveryDelay
     ]
 });

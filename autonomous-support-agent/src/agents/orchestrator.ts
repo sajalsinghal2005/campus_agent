@@ -9,6 +9,10 @@ import { verificationAgent } from "./verification.agent.js";
 import { communicationAgent } from "./communication.agent.js";
 import { executionAgent } from "./execution.agent.js";
 import {
+  resolveDeliveryDelay,
+  executeDeliveryDelay
+} from "../tools/resolution.tool.js";
+import {
   mockIntake,
   mockClassification,
   mockInvestigation,
@@ -75,8 +79,73 @@ function getPolicyDecision(policyOutput: string) {
     escalated,
   };
 }
+function extractResolutionAction(resolutionOutput: string): string {
+  try {
+    const parsed = JSON.parse(resolutionOutput);
 
+    if (typeof parsed.action === "string") {
+      return parsed.action;
+    }
+  } catch {
+    // Natural language resolution output
+  }
 
+  const explicitAction = resolutionOutput.match(
+    /Action:\s*([A-Z_]+)/i
+  );
+
+  if (explicitAction?.[1]) {
+    return explicitAction[1].toUpperCase();
+  }
+
+  const lower = resolutionOutput.toLowerCase();
+
+  if (
+    lower.includes("delivery delay") ||
+    lower.includes("delayed delivery") ||
+    lower.includes("delivery status")
+  ) {
+    return "RESOLVE_DELIVERY_DELAY";
+  }
+
+  if (lower.includes("refund")) {
+    return "REQUEST_REFUND";
+  }
+
+  if (lower.includes("replacement")) {
+    return "REQUEST_REPLACEMENT";
+  }
+
+  if (
+    lower.includes("support ticket") ||
+    lower.includes("create a ticket")
+  ) {
+    return "CREATE_SUPPORT_TICKET";
+  }
+
+  if (
+    lower.includes("request information") ||
+    lower.includes("ask the customer")
+  ) {
+    return "REQUEST_INFORMATION";
+  }
+
+  if (
+    lower.includes("escalate") ||
+    lower.includes("human support")
+  ) {
+    return "ESCALATE";
+  }
+
+  return "UNKNOWN";
+}
+function extractOrderId(investigationOutput: string): string {
+  const match = investigationOutput.match(
+    /\bORD\d+\b/i
+  );
+
+  return match?.[0]?.toUpperCase() ?? "UNKNOWN";
+}
 function getVerificationDecision(verificationOutput: string) {
   const lower = verificationOutput.toLowerCase();
 
@@ -409,14 +478,54 @@ ${policyOutput}
   // ============================================================
 // 5B. EXECUTION
 // ============================================================
+const orderId = extractOrderId(investigationOutput);
 
+console.log("\nINVESTIGATED ORDER ID:");
+console.log(orderId);
+
+const approvedAction = extractResolutionAction(resolutionOutput);
+
+console.log("\nAPPROVED ACTION:");
+console.log(approvedAction);
 console.log("\n▶ Running Execution Agent...");
 
 let executionOutput: string;
 
 if (MOCK_MODE) {
 
-  executionOutput = resolutionOutput;
+  if (approvedAction === "RESOLVE_DELIVERY_DELAY") {
+
+  console.log("🔥 ABOUT TO CALL executeDeliveryDelay()");
+
+const executionResult = await executeDeliveryDelay(
+  "ORD101",
+  customerId
+);
+
+console.log("🔥 executeDeliveryDelay() RETURNED:");
+console.log(executionResult);
+console.log("🔥 ACTUAL executeDeliveryDelay() CALLED");
+
+    executionOutput = `
+Execution Status: ${
+      executionResult.success ? "SUCCESS" : "FAILED"
+    }
+Action: ${approvedAction}
+Result: ${executionResult.message}
+Tool: resolve_delivery_delay
+Order ID: ${executionResult.orderId ?? "UNKNOWN"}
+Status: ${executionResult.status ?? "FAILED"}
+`;
+
+  } else {
+
+    executionOutput = `
+Execution Status: FAILED
+Action: ${approvedAction}
+Result: Action is not supported in mock execution.
+`;
+
+  }
 
 } else {
 
@@ -438,6 +547,9 @@ ${policyOutput}
 
 Resolution:
 ${resolutionOutput}
+
+Approved Action:
+${approvedAction}
 
 ,
   {

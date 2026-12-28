@@ -19,7 +19,7 @@ setTracingDisabled(true);
 
 async function main() {
   const customerQuery =
-  "My delivery keeps failing. Always fail and maximum retry.";
+  "My delivery is delayed.";
   const result = await runSupportWorkflow(customerQuery, "CUS101");
 
   console.log("\n===== FINAL RESPONSE =====");

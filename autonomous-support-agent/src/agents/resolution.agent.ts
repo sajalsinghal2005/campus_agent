@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const ResolutionSchema = z.object({
     action: z.enum([
-        "PROVIDE_STATUS_UPDATE",
+         "RESOLVE_DELIVERY_DELAY",
         "CREATE_SUPPORT_TICKET",
         "REQUEST_REFUND",
         "REQUEST_REPLACEMENT",
@@ -63,7 +63,7 @@ export const resolutionAgent = new Agent({
         Return a structured resolution plan.
     `,
 
-    outputType: ResolutionSchema
+   // outputType: ResolutionSchema
 });
 
 export function determineRoute(
