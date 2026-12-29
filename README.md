@@ -1,157 +1,835 @@
-## System Architecture
+# Autonomous Support Resolution Agent
 
-```mermaid
-flowchart TD
+An agentic AI customer support system that autonomously understands customer issues, investigates relevant information, evaluates policy, plans a resolution, executes approved actions, verifies the result, and communicates the final outcome to the customer.
 
-    Customer([Customer])
-    Admin([Human Support Representative])
+## Overview
 
-    subgraph Frontend["Presentation Layer"]
-        UI["Next.js Frontend"]
-        Portal["Customer Portal"]
-        Dashboard["Support Dashboard"]
-        UI --- Portal
-        UI --- Dashboard
-    end
+Traditional customer support systems often require multiple manual steps:
 
-    subgraph Gateway["API Layer"]
-        API["FastAPI Gateway"]
-        Auth["Authentication and Authorization"]
-        API --- Auth
-    end
+- Understanding the customer's issue
+- Finding relevant customer/order information
+- Checking policies
+- Deciding the appropriate resolution
+- Executing the resolution
+- Verifying whether the issue was actually resolved
+- Communicating the result
 
-    subgraph Core["Agentic AI Layer - TypeScript Agents SDK"]
-        ORC["Central Orchestrator"]
-        State["Workflow and State Manager"]
+This project automates this workflow using multiple specialized AI agents coordinated by an **Orchestrator**.
 
-        ORC --- State
+The system is designed around a controlled agent workflow where each agent has a specific responsibility and cannot arbitrarily perform actions outside its role.
 
-        Intake["Intake Agent"]
-        Classification["Classification Agent"]
-        CustomerAgent["Customer Agent"]
-        OrderAgent["Order Agent"]
-        Investigation["Investigation Agent"]
-        Knowledge["Knowledge Agent"]
-        Policy["Policy Agent"]
-        Resolution["Resolution Agent"]
+---
 
-        ORC --> Intake
-        Intake --> Classification
-        Classification --> CustomerAgent
-        CustomerAgent --> OrderAgent
-        OrderAgent --> Investigation
-        Investigation --> Knowledge
-        Knowledge --> Policy
-        Policy --> Resolution
-    end
+## Architecture
 
-    subgraph Data["Data and Knowledge Layer"]
-        CustomerDB[("Customer Database")]
-        OrderDB[("Order Database")]
-        TicketDB[("Support Ticket Database")]
-        KB[("Knowledge Base")]
-        VectorDB[("Vector Database / RAG")]
-        HistoryDB[("Conversation History")]
-        AuditDB[("Audit Logs")]
-        PolicyDB[("Company Policies")]
-    end
+<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/5fbe13ec-0319-43e4-a504-a5b1a5bc463f" />
 
-    subgraph Decision["Resolution and Authorization Layer"]
-        Route{"Resolution Decision"}
 
-        Execute["Execution Agent"]
-        Approval["Human Approval"]
-        Human["Human Support"]
-        Clarification["Request More Information"]
-        Verify["Verification Agent"]
-        Success{"Execution Verified?"}
-        Retry{"Retry or Alternative Available?"}
-    end
-
-    subgraph Communication["Communication Layer"]
-        Verified["VERIFIED"]
-        ExecutionFailed["EXECUTION_FAILED"]
-        Escalated["ESCALATED"]
-        Failed["FAILED"]
-
-        Comm["Communication Agent"]
-        Response["Customer-Facing Response"]
-
-        Verified --> Comm
-        ExecutionFailed --> Comm
-        Escalated --> Comm
-        Failed --> Comm
-        Comm --> Response
-    end
-
-    Gemini["Gemini LLM API"]
-    Tools["Authorized Business APIs"]
-
-    Customer --> Portal
-    Admin --> Dashboard
-
-    UI --> API
-    API --> ORC
-    ORC <-->|"Model inference"| Gemini
-
-    CustomerAgent --> CustomerDB
-    OrderAgent --> OrderDB
-    Investigation --> TicketDB
-    Investigation --> HistoryDB
-    Knowledge --> KB
-    Knowledge --> VectorDB
-    Policy --> PolicyDB
-
-    Resolution --> Route
-
-    Route -->|"Authorized action"| Execute
-    Route -->|"Approval required"| Approval
-    Route -->|"Complex case"| Human
-    Route -->|"Missing information"| Clarification
-    Route -->|"No valid resolution"| Failed
-
-    Clarification --> Portal
-
-    Approval -->|"Approved"| Execute
-    Approval -->|"Rejected"| Resolution
-    Admin <-->|"Review"| Approval
-    Admin <-->|"Handle case"| Human
-
-    Execute <-->|"Perform authorized action"| Tools
-    Execute --> Verify
-    Verify --> Success
-
-    Success -->|"Yes"| Verified
-    Success -->|"No"| Retry
-
-    Retry -->|"Yes"| ORC
-    Retry -->|"No"| ExecutionFailed
-
-    Human -->|"Escalation confirmed"| Escalated
-
-    State --> HistoryDB
-    State --> AuditDB
-    Execute --> AuditDB
-    Verify --> AuditDB
-
-    Response --> API
-    API --> Portal
-
-    classDef frontend fill:#DBEAFE,stroke:#2563EB,color:#172554
-    classDef gateway fill:#CCFBF1,stroke:#0D9488,color:#134E4A
-    classDef agent fill:#EDE9FE,stroke:#7C3AED,color:#2E1065
-    classDef database fill:#FEF3C7,stroke:#D97706,color:#451A03
-    classDef decision fill:#FFEDD5,stroke:#EA580C,color:#431407
-    classDef success fill:#DCFCE7,stroke:#16A34A,color:#14532D
-    classDef failure fill:#FEE2E2,stroke:#DC2626,color:#450A0A
-    classDef human fill:#FCE7F3,stroke:#DB2777,color:#500724
-
-    class UI,Portal,Dashboard frontend
-    class API,Auth gateway
-    class ORC,State,Intake,Classification,CustomerAgent,OrderAgent,Investigation,Knowledge,Policy,Resolution,Execute,Verify,Comm,Gemini agent
-    class CustomerDB,OrderDB,TicketDB,KB,VectorDB,HistoryDB,AuditDB,PolicyDB database
-    class Route,Success,Retry,Clarification decision
-    class Verified,Response success
-    class Failed,ExecutionFailed failure
-    class Admin,Human,Approval,Escalated human
+```text
+                         Customer Query
+                              │
+                              ▼
+                       ┌──────────────┐
+                       │ Intake Agent │
+                       └──────┬───────┘
+                              ▼
+                  ┌──────────────────────┐
+                  │ Classification Agent │
+                  └──────────┬───────────┘
+                             ▼
+                  ┌──────────────────────┐
+                  │ Investigation Agent  │
+                  └──────────┬───────────┘
+                             ▼
+                     ┌──────────────┐
+                     │ Policy Agent │
+                     └──────┬───────┘
+                            ▼
+                  ┌──────────────────┐
+                  │ Resolution Agent │
+                  └────────┬─────────┘
+                           ▼
+                  ┌──────────────────┐
+                  │  Execution Agent │
+                  └────────┬─────────┘
+                           ▼
+                  ┌──────────────────┐
+                  │ Verification     │
+                  │ Agent            │
+                  └────────┬─────────┘
+                           ▼
+                  ┌──────────────────┐
+                  │ Communication    │
+                  │ Agent            │
+                  └────────┬─────────┘
+                           ▼
+                         Customer
 ```
+
+The **Orchestrator** controls the complete workflow, conditional routing, retries, re-planning, and escalation.
+
+---
+
+## Agent Workflow
+
+```text
+Customer Query
+      ↓
+Intake
+      ↓
+Classification
+      ↓
+Investigation
+      ↓
+Policy Verification
+      ↓
+Resolution Planning
+      ↓
+Execution
+      ↓
+Verification
+      ↓
+Communication
+      ↓
+Customer
+```
+
+If verification fails, the Orchestrator can re-plan and retry the resolution workflow.
+
+```text
+Verification Failed
+        ↓
+   Re-planning
+        ↓
+Resolution
+        ↓
+Execution
+        ↓
+Verification
+        ↓
+   Success
+```
+
+The system allows a maximum of **2 re-planning attempts**.
+
+If the issue still cannot be resolved:
+
+```text
+Maximum Retries Reached
+          ↓
+    Human Escalation
+```
+
+---
+
+## Agents
+
+### 1. Intake Agent
+
+Responsible for understanding the customer's message.
+
+Responsibilities:
+
+- Understand the customer issue
+- Extract important information
+- Summarize the problem
+- Prepare information for downstream agents
+
+The Intake Agent does not solve the issue.
+
+---
+
+### 2. Classification Agent
+
+Determines the nature and priority of the issue.
+
+It identifies:
+
+- Issue category
+- Priority
+- Urgency
+- Investigation requirement
+- Next specialized agent
+
+Supported categories include:
+
+```text
+Order
+Delivery
+Payment
+Refund
+Return
+Product
+Technical
+Account
+Other
+```
+
+---
+
+### 3. Investigation Agent
+
+Investigates the issue using available tools.
+
+Responsibilities:
+
+- Retrieve customer information
+- Retrieve order information
+- Check order status
+- Check payment status
+- Check delivery status
+- Identify missing information
+- Produce factual investigation findings
+
+The Investigation Agent must not fabricate customer or order information.
+
+---
+
+### 4. Policy Agent
+
+Determines whether the issue can proceed according to the available policy decision.
+
+It evaluates:
+
+- Eligibility
+- Missing information
+- Approval requirements
+- Allowed actions
+- Escalation requirements
+
+Example:
+
+```text
+Policy Status: APPROVED
+Allowed Action: RESOLVE_DELIVERY_DELAY
+Approval Required: No
+```
+
+---
+
+### 5. Resolution Agent
+
+Creates a resolution plan based on:
+
+- Customer issue
+- Classification
+- Investigation
+- Policy decision
+
+Supported actions:
+
+```text
+RESOLVE_DELIVERY_DELAY
+CREATE_SUPPORT_TICKET
+REQUEST_REFUND
+REQUEST_REPLACEMENT
+REQUEST_INFORMATION
+ESCALATE
+```
+
+The Resolution Agent does **not execute actions**.
+
+It only decides what should happen.
+
+---
+
+### 6. Execution Agent
+
+Responsible for executing the approved action.
+
+For example:
+
+```text
+Approved Action:
+RESOLVE_DELIVERY_DELAY
+```
+
+The Execution Agent calls the appropriate tool.
+
+The tool result is treated as authoritative evidence of execution.
+
+The Execution Agent must not simulate successful execution.
+
+---
+
+### 7. Verification Agent
+
+Verifies whether the execution successfully resolved the customer's issue.
+
+It checks:
+
+- Execution status
+- Resolution validity
+- Whether the original issue was resolved
+- Pending actions
+- Escalation requirement
+
+Example:
+
+```text
+Verification Status: VERIFIED
+Resolution Valid: Yes
+Issue Resolved: Yes
+Escalation Required: No
+```
+
+The Verification Agent does not execute actions.
+
+---
+
+### 8. Communication Agent
+
+Communicates the final verified result to the customer.
+
+It follows the Verification Agent as the final authority.
+
+It does not expose:
+
+- Internal agent names
+- Internal reasoning
+- System architecture
+- Prompts
+- Policy implementation
+- Technical details
+
+---
+
+# Tools
+
+The system currently contains the following tools.
+
+## Customer Tool
+
+Retrieves authenticated customer information.
+
+Example information:
+
+```text
+Customer ID
+Name
+Email
+Account Status
+```
+
+---
+
+## Order Tool
+
+Retrieves customer orders.
+
+It provides information such as:
+
+```text
+Order ID
+Product
+Amount
+Payment Status
+Order Status
+Delivery Status
+Expected Delivery
+```
+
+---
+
+## Ticket Tool
+
+Creates support tickets for customer issues.
+
+Example:
+
+```text
+Ticket ID
+Customer ID
+Issue
+Category
+Priority
+Status
+```
+
+---
+
+## Resolution Tool
+
+Provides executable resolution operations.
+
+Currently implemented:
+
+```text
+resolve_delivery_delay
+```
+
+The tool validates:
+
+- Customer identity
+- Order existence
+- Customer/order ownership
+- Delivery status
+
+Only a valid delayed order can be resolved.
+
+---
+
+# Security and Safety Design
+
+The system separates **decision-making** from **execution**.
+
+For example:
+
+```text
+Resolution Agent
+      │
+      │ decides
+      ▼
+RESOLVE_DELIVERY_DELAY
+      │
+      ▼
+Execution Agent
+      │
+      │ executes
+      ▼
+Resolution Tool
+```
+
+The Resolution Agent cannot directly modify order data.
+
+The Execution Agent only performs an approved action.
+
+The resolution tool validates customer identity and order ownership before executing the operation.
+
+This reduces the risk of unauthorized actions.
+
+---
+
+# Conditional Routing
+
+The Orchestrator handles terminal cases before starting unnecessary retries.
+
+### Missing Information
+
+```text
+Policy
+  ↓
+Missing Information
+  ↓
+Customer Clarification
+  ↓
+Communication
+```
+
+### Human Approval
+
+```text
+Policy
+  ↓
+Approval Required
+  ↓
+Human Approval
+  ↓
+Communication
+```
+
+### Escalation
+
+```text
+Policy
+  ↓
+Escalation Required
+  ↓
+Human Support
+  ↓
+Communication
+```
+
+### Successful Resolution
+
+```text
+Policy
+  ↓
+Resolution
+  ↓
+Execution
+  ↓
+Verification
+  ↓
+Communication
+```
+
+---
+
+# Re-planning
+
+The system supports automatic re-planning when verification fails.
+
+Maximum attempts:
+
+```text
+MAX_REPLANS = 2
+```
+
+Example:
+
+```text
+Initial Resolution
+       ↓
+Execution
+       ↓
+Verification FAILED
+       ↓
+Re-plan #1
+       ↓
+Resolution
+       ↓
+Execution
+       ↓
+Verification FAILED
+       ↓
+Re-plan #2
+       ↓
+Resolution
+       ↓
+Execution
+       ↓
+Verification FAILED
+       ↓
+Human Escalation
+```
+
+The retry process includes:
+
+```text
+Resolution
+   ↓
+Execution
+   ↓
+Verification
+```
+
+rather than retrying only one agent.
+
+---
+
+# Test Scenarios
+
+The project supports multiple mock scenarios.
+
+## Normal
+
+Input:
+
+```text
+My delivery is delayed.
+```
+
+Expected:
+
+```text
+Resolution
+      ↓
+Execution SUCCESS
+      ↓
+Verification VERIFIED
+      ↓
+Communication
+```
+
+---
+
+## Missing Information
+
+Input:
+
+```text
+I don't know my order number
+```
+
+Expected:
+
+```text
+Missing Information
+        ↓
+Customer Clarification
+```
+
+No unnecessary re-planning is performed.
+
+---
+
+## Human Approval
+
+Input:
+
+```text
+I want a refund
+```
+
+Expected:
+
+```text
+Approval Required
+       ↓
+Human Approval
+```
+
+---
+
+## Escalation
+
+Input:
+
+```text
+Please escalate to human support
+```
+
+Expected:
+
+```text
+Human Support
+```
+
+---
+
+## Verification Failure
+
+Input:
+
+```text
+verification failure
+```
+
+Expected:
+
+```text
+Resolution
+   ↓
+Execution
+   ↓
+Verification FAILED
+   ↓
+Re-planning
+   ↓
+Retry
+   ↓
+Verification VERIFIED
+```
+
+---
+
+## Maximum Retry Failure
+
+Input:
+
+```text
+always fail
+```
+
+Expected:
+
+```text
+Verification FAILED
+      ↓
+Re-plan #1
+      ↓
+Verification FAILED
+      ↓
+Re-plan #2
+      ↓
+Verification FAILED
+      ↓
+Human Escalation
+```
+
+---
+
+# Project Structure
+
+```text
+autonomous-support-agent/
+│
+├── src/
+│   │
+│   ├── agents/
+│   │   ├── classification.agent.ts
+│   │   ├── communication.agent.ts
+│   │   ├── execution.agent.ts
+│   │   ├── intake.agent.ts
+│   │   ├── investigation.agent.ts
+│   │   ├── mockAgents.ts
+│   │   ├── orchestrator.ts
+│   │   ├── policy.agent.ts
+│   │   ├── resolution.agent.ts
+│   │   └── verification.agent.ts
+│   │
+│   ├── tools/
+│   │   ├── customer.tool.ts
+│   │   ├── order.tool.ts
+│   │   ├── resolution.tool.ts
+│   │   └── ticket.tool.ts
+│   │
+│   ├── types/
+│   │   └── context.ts
+│   │
+│   └── index.ts
+│
+├── .env
+├── package.json
+└── README.md
+```
+
+---
+
+# Tech Stack
+
+- TypeScript
+- Node.js
+- OpenAI Agents SDK
+- OpenRouter
+- Zod
+- dotenv
+
+The project supports both:
+
+```text
+MOCK_MODE=true
+```
+
+and:
+
+```text
+MOCK_MODE=false
+```
+
+Mock mode allows the complete workflow to be tested without consuming LLM API requests.
+
+---
+
+# Environment Variables
+
+Create a `.env` file:
+
+```env
+OPENROUTER_API_KEY=your_openrouter_api_key
+MOCK_MODE=true
+```
+
+For mock testing:
+
+```env
+MOCK_MODE=true
+```
+
+For LLM-powered execution:
+
+```env
+MOCK_MODE=false
+```
+
+Never commit API keys to GitHub.
+
+---
+
+# Installation
+
+Clone the repository and install dependencies:
+
+```bash
+npm install
+```
+
+---
+
+# TypeScript Check
+
+Before running the application:
+
+```bash
+npx tsc --noEmit
+```
+
+---
+
+# Run the Application
+
+```bash
+npm run dev
+```
+
+Example output:
+
+```text
+AUTONOMOUS SUPPORT AGENT
+
+Mode: MOCK
+Scenario: NORMAL
+
+Running Intake Agent...
+Running Classification Agent...
+Running Investigation Agent...
+Running Policy Agent...
+Running Resolution Agent...
+Running Execution Agent...
+Running Verification Agent...
+Running Communication Agent...
+
+WORKFLOW COMPLETE
+```
+
+---
+
+# Example Final Response
+
+For a successfully resolved delivery issue:
+
+```text
+Your delivery issue has been successfully processed.
+No further action is required from you.
+```
+
+---
+
+# Current Status
+
+The current implementation successfully demonstrates:
+
+- Multi-agent orchestration
+- Specialized agent responsibilities
+- Conditional routing
+- Tool-based investigation
+- Real tool execution
+- Execution verification
+- Automatic re-planning
+- Maximum retry handling
+- Human approval routing
+- Human escalation
+- Missing-information handling
+- Customer-facing communication
+- Mock-mode testing
+- TypeScript compilation
+
+---
+
+# Future Improvements
+
+Possible future improvements include:
+
+- Persistent database integration
+- Real order management APIs
+- Real ticketing system integration
+- Authentication and authorization
+- Human approval dashboard
+- Observability and tracing
+- Agent execution history
+- More specialized support agents
+- Production-grade retry policies
+- Rate-limit handling
+- Evaluation and monitoring framework
+- Web-based customer support interface
+- Real-time notifications
+
+---
+
+## Project Goal
+
+The long-term goal is to build a reliable autonomous customer support system where AI agents can understand, investigate, decide, execute, verify, and communicate support resolutions while maintaining clear boundaries between reasoning and real-world actions.
+
+
+
