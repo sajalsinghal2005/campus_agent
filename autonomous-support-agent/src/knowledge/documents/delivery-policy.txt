@@ -1,0 +1,19 @@
+DELIVERY POLICY
+
+1. Standard Delivery
+Standard orders are normally delivered within 5 to 7 business days.
+
+2. Delayed Delivery
+If an order is delayed beyond the expected delivery date, the customer can contact support for investigation.
+
+3. Delivery Investigation
+For delayed deliveries, support should check the order status, delivery status and expected delivery date before providing a resolution.
+
+4. In Transit Orders
+If an order is marked as "In Transit" but has passed its expected delivery date, the case should be treated as a delayed delivery issue.
+
+5. Customer Communication
+The customer should be informed about the current order status and the next action being taken.
+
+6. Escalation
+If the delivery status cannot be verified or the shipment appears to be stuck for an extended period, the issue should be escalated for further investigation.
