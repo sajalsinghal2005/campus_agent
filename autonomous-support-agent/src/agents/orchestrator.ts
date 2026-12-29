@@ -3,7 +3,7 @@ import { prisma } from "../db/prisma.js";
 import { intakeAgent } from "./intake.agent.js";
 import { classificationAgent } from "./classification.agent.js";
 import { investigationAgent } from "./investigation.agent.js";
-import { policyAgent } from "./policy.agent.js";
+import { runPolicyAgent } from "./policy.agent.js";
 import { resolutionAgent } from "./resolution.agent.js";
 import { verificationAgent } from "./verification.agent.js";
 import { communicationAgent } from "./communication.agent.js";
@@ -394,21 +394,9 @@ const knowledgeContext = knowledgeResults.join("\n\n");
 
   } else {
 
-  const result = await run(
-  policyAgent,
-  `
-Previous Agent Information:
-
-${investigationOutput}
-
-Knowledge Base Context:
-
-${knowledgeContext}
-
-Use the Knowledge Base Context as the primary source
-for determining the applicable company policy.
-`
-);
+    const result = await runPolicyAgent(
+      investigationOutput
+    );
 
     policyOutput = finalOutputText(result);
   }
@@ -571,92 +559,40 @@ ${policyOutput}
   resolutionOutput
 );
 
-  // ============================================================
-// 5B. EXECUTION
-// ============================================================
-const orderId = extractOrderId(investigationOutput);
+    // ============================================================
+    // 5B. EXECUTION
+    // ============================================================
+    const orderId = extractOrderId(investigationOutput);
 
-console.log("\nINVESTIGATED ORDER ID:");
-console.log(orderId);
+    console.log("\nINVESTIGATED ORDER ID:");
+    console.log(orderId);
 
-const approvedAction = extractResolutionAction(resolutionOutput);
+    const approvedAction = extractResolutionAction(resolutionOutput);
 
 console.log("\nAPPROVED ACTION:");
 console.log(approvedAction);
-
-// ============================================================
-// CUSTOMER CLARIFICATION
-// ============================================================
-
-if (approvedAction === "REQUEST_INFORMATION") {
-
-  console.log("\nℹ Customer clarification required.");
-  console.log("→ Skipping Execution Agent.");
-  console.log("→ Skipping Verification Agent.");
-
-  executionOutput = `
-Execution Status: NOT_REQUIRED
-Action: REQUEST_INFORMATION
-Result: Customer information is required before the support request can proceed.
-Ticket ID: N/A
-Error: None
-`;
-
-  verificationOutput = `
-Verification Status: NOT_REQUIRED
-Resolution Valid: Yes
-Issue Resolved: No
-Pending Actions: Customer must provide the requested information.
-Escalation Required: No
-Reason: The workflow requires additional customer information before execution can continue.
-Next Agent: Communication Agent
-`;
-
-  console.log("\nEXECUTION OUTPUT:");
-  console.log(executionOutput);
-
-  await saveWorkflowHistory(
-    supportRequestId,
-    "Execution Agent",
-    resolutionOutput,
-    executionOutput
-  );
-
-  console.log("\nVERIFICATION OUTPUT:");
-  console.log(verificationOutput);
-
-  await saveWorkflowHistory(
-    supportRequestId,
-    "Verification Agent",
-    executionOutput,
-    verificationOutput
-  );
-
-} else {
-
 console.log("\n▶ Running Execution Agent...");
 
-let executionOutput: string;
+    let executionOutput: string;
 
-if (MOCK_MODE) {
+    if (MOCK_MODE) {
 
-  if (approvedAction === "RESOLVE_DELIVERY_DELAY") {
+      if (approvedAction === "RESOLVE_DELIVERY_DELAY") {
 
-  console.log("🔥 ABOUT TO CALL executeDeliveryDelay()");
+        console.log("🔥 ABOUT TO CALL executeDeliveryDelay()");
 
-const executionResult = await executeDeliveryDelay(
-  "ORD101",
-  customerId
-);
+        const executionResult = await executeDeliveryDelay(
+          "ORD101",
+          customerId
+        );
 
-console.log("🔥 executeDeliveryDelay() RETURNED:");
-console.log(executionResult);
-console.log("🔥 ACTUAL executeDeliveryDelay() CALLED");
+        console.log("🔥 executeDeliveryDelay() RETURNED:");
+        console.log(executionResult);
+        console.log("🔥 ACTUAL executeDeliveryDelay() CALLED");
 
-    executionOutput = `
-Execution Status: ${
-      executionResult.success ? "SUCCESS" : "FAILED"
-    }
+        executionOutput = `
+Execution Status: ${executionResult.success ? "SUCCESS" : "FAILED"
+          }
 Action: ${approvedAction}
 Result: ${executionResult.message}
 Tool: resolve_delivery_delay
@@ -664,21 +600,21 @@ Order ID: ${executionResult.orderId ?? "UNKNOWN"}
 Status: ${executionResult.status ?? "FAILED"}
 `;
 
-  } else {
+      } else {
 
-    executionOutput = `
+        executionOutput = `
 Execution Status: FAILED
 Action: ${approvedAction}
 Result: Action is not supported in mock execution.
 `;
 
-  }
+      }
 
-} else {
-const result = await run(
-  executionAgent,
+    } else {
+      const result = await run(
+        executionAgent,
 
-  `
+        `
 Customer Issue:
 ${customerQuery}
 
@@ -711,18 +647,18 @@ customerId: ${customerId}
 Do not try to infer or request these values.
 They are explicitly provided by the orchestrator.
 `,
-  {
-    context: {
-      customerId: customerId,
-    },
-  }
-);
+        {
+          context: {
+            customerId: customerId,
+          },
+        }
+      );
 
-    executionOutput = finalOutputText(result);
-}
+      executionOutput = finalOutputText(result);
+    }
 
-console.log("\nEXECUTION OUTPUT:");
-console.log(executionOutput);
+    console.log("\nEXECUTION OUTPUT:");
+    console.log(executionOutput);
 
 await saveWorkflowHistory(
   supportRequestId,
@@ -787,10 +723,10 @@ Next Agent: Communication Agent
 
 } else {
 
-  const result = await run(
-    verificationAgent,
+     const result = await run(
+  verificationAgent,
 
-    `
+  `
 Original Customer Issue:
 ${customerQuery}
 
@@ -833,7 +769,7 @@ evidence if the execution evidence already reports SUCCESS.
 
 Return ONLY the required verification format.
 `
-  );
+);
 
   verificationOutput = finalOutputText(result);
 }
@@ -852,9 +788,9 @@ Return ONLY the required verification format.
   }
 
 
- 
 
-    // ============================================================
+
+  // ============================================================
   // 7. VERIFICATION DECISION
   // ============================================================
 
@@ -874,14 +810,14 @@ Return ONLY the required verification format.
   // ============================================================
 
   while (
-  verificationDecision.failed &&
-  !verificationDecision.verified &&
-  !verificationDecision.escalated &&
-  !policyDecision.missingInformation &&
-  !policyDecision.approvalRequired &&
-  !policyDecision.escalated &&
-  replanCount < MAX_REPLANS
-) {
+    verificationDecision.failed &&
+    !verificationDecision.verified &&
+    !verificationDecision.escalated &&
+    !policyDecision.missingInformation &&
+    !policyDecision.approvalRequired &&
+    !policyDecision.escalated &&
+    replanCount < MAX_REPLANS
+  ) {
 
     replanCount++;
 
@@ -998,20 +934,17 @@ Return a clear resolution plan.
           );
 
         executionOutput = `
-Execution Status: ${
-          retryExecutionResult.success
+Execution Status: ${retryExecutionResult.success
             ? "SUCCESS"
             : "FAILED"
-        }
+          }
 Action: ${retryApprovedAction}
 Result: ${retryExecutionResult.message}
 Tool: resolve_delivery_delay
-Order ID: ${
-          retryExecutionResult.orderId ?? "UNKNOWN"
-        }
-Status: ${
-          retryExecutionResult.status ?? "FAILED"
-        }
+Order ID: ${retryExecutionResult.orderId ?? "UNKNOWN"
+          }
+Status: ${retryExecutionResult.status ?? "FAILED"
+          }
 `;
 
       } else {
@@ -1382,7 +1315,7 @@ Thank you for your patience and understanding.
 
   } else {
 
-const communicationPrompt = `
+    const communicationPrompt = `
 
 You are generating the FINAL customer-facing response.
 
