@@ -1,5 +1,5 @@
 import { run } from "@openai/agents";
-
+import { prisma } from "../db/prisma.js";
 import { intakeAgent } from "./intake.agent.js";
 import { classificationAgent } from "./classification.agent.js";
 import { investigationAgent } from "./investigation.agent.js";
@@ -80,61 +80,85 @@ function getPolicyDecision(policyOutput: string) {
   };
 }
 function extractResolutionAction(resolutionOutput: string): string {
+  const allowedActions = [
+    "RESOLVE_DELIVERY_DELAY",
+    "CREATE_SUPPORT_TICKET",
+    "REQUEST_REFUND",
+    "REQUEST_REPLACEMENT",
+    "REQUEST_INFORMATION",
+    "ESCALATE",
+  ];
+
+  // 1. Try JSON output
   try {
     const parsed = JSON.parse(resolutionOutput);
 
-    if (typeof parsed.action === "string") {
-      return parsed.action;
+    if (
+      typeof parsed.action === "string" &&
+      allowedActions.includes(parsed.action.toUpperCase())
+    ) {
+      return parsed.action.toUpperCase();
     }
   } catch {
-    // Natural language resolution output
+    // Continue with text parsing
   }
 
+  // 2. Prefer explicit Action field
   const explicitAction = resolutionOutput.match(
-    /Action:\s*([A-Z_]+)/i
+    /^\s*Action:\s*([A-Z_]+)\s*$/im
   );
 
   if (explicitAction?.[1]) {
-    return explicitAction[1].toUpperCase();
+    const action = explicitAction[1].toUpperCase();
+
+    if (allowedActions.includes(action)) {
+      return action;
+    }
   }
 
+  // 3. Fallback keyword detection
   const lower = resolutionOutput.toLowerCase();
 
   if (
-    lower.includes("delivery delay") ||
-    lower.includes("delayed delivery") ||
-    lower.includes("delivery status")
+    lower.includes("request a refund") ||
+    lower.includes("refund request")
   ) {
-    return "RESOLVE_DELIVERY_DELAY";
-  }
-
-  if (lower.includes("refund")) {
     return "REQUEST_REFUND";
   }
 
-  if (lower.includes("replacement")) {
+  if (
+    lower.includes("request a replacement") ||
+    lower.includes("replacement request")
+  ) {
     return "REQUEST_REPLACEMENT";
   }
 
   if (
-    lower.includes("support ticket") ||
-    lower.includes("create a ticket")
+    lower.includes("create a support ticket") ||
+    lower.includes("create support ticket")
   ) {
     return "CREATE_SUPPORT_TICKET";
   }
 
   if (
     lower.includes("request information") ||
-    lower.includes("ask the customer")
+    lower.includes("request the order number")
   ) {
     return "REQUEST_INFORMATION";
   }
 
   if (
-    lower.includes("escalate") ||
+    lower.includes("escalate to human") ||
     lower.includes("human support")
   ) {
     return "ESCALATE";
+  }
+
+  if (
+    lower.includes("resolve the delivery delay") ||
+    lower.includes("resolve delivery delay")
+  ) {
+    return "RESOLVE_DELIVERY_DELAY";
   }
 
   return "UNKNOWN";
@@ -177,6 +201,15 @@ export async function runSupportWorkflow(
   customerQuery: string,
   customerId: string
 ) {
+    const supportRequest = await prisma.supportRequest.create({
+    data: {
+      customerId,
+      message: customerQuery,
+      status: "IN_PROGRESS",
+    },
+  });
+
+  const supportRequestId = supportRequest.id;
 
   console.log("\n==============================");
   console.log("   AUTONOMOUS SUPPORT AGENT");
@@ -216,6 +249,12 @@ export async function runSupportWorkflow(
   console.log("\nINTAKE OUTPUT:");
   console.log(intakeOutput);
 
+  await saveWorkflowHistory(
+  supportRequestId,
+  "Intake Agent",
+  customerQuery,
+  intakeOutput
+);
 
   // ============================================================
   // 2. CLASSIFICATION
@@ -241,6 +280,13 @@ export async function runSupportWorkflow(
 
   console.log("\nCLASSIFICATION OUTPUT:");
   console.log(classificationOutput);
+
+  await saveWorkflowHistory(
+  supportRequestId,
+  "Classification Agent",
+  intakeOutput,
+  classificationOutput
+);
 
 
   // ============================================================
@@ -291,6 +337,13 @@ Do not fabricate customer or order records.
   console.log("\nINVESTIGATION OUTPUT:");
   console.log(investigationOutput);
 
+  await saveWorkflowHistory(
+  supportRequestId,
+  "Investigation Agent",
+  classificationOutput,
+  investigationOutput
+);
+
 
   // ============================================================
   // 4. POLICY
@@ -335,6 +388,12 @@ Do not fabricate customer or order records.
 
   console.log("\nPOLICY OUTPUT:");
   console.log(policyOutput);
+  await saveWorkflowHistory(
+  supportRequestId,
+  "Policy Agent",
+  investigationOutput,
+  policyOutput
+);
 
 
   // ============================================================
@@ -475,6 +534,13 @@ ${policyOutput}
     console.log("\nRESOLUTION OUTPUT:");
     console.log(resolutionOutput);
 
+    await saveWorkflowHistory(
+  supportRequestId,
+  "Resolution Agent",
+  policyOutput,
+  resolutionOutput
+);
+
   // ============================================================
 // 5B. EXECUTION
 // ============================================================
@@ -576,6 +642,13 @@ They are explicitly provided by the orchestrator.
 
 console.log("\nEXECUTION OUTPUT:");
 console.log(executionOutput);
+
+await saveWorkflowHistory(
+  supportRequestId,
+  "Execution Agent",
+  resolutionOutput,
+  executionOutput
+);
     // ============================================================
     // 6. VERIFICATION
     // ============================================================
@@ -633,6 +706,12 @@ does not provide.
     console.log("\nVERIFICATION OUTPUT:");
     console.log(verificationOutput);
 
+    await saveWorkflowHistory(
+  supportRequestId,
+  "Verification Agent",
+  executionOutput,
+  verificationOutput
+);
   }
 
 
@@ -1261,6 +1340,40 @@ Return ONLY the final customer-facing response.
   console.log("\n✓ Communication completed");
 
 
+  await saveWorkflowHistory(
+  supportRequestId,
+  "Communication Agent",
+  verificationOutput,
+  communicationOutput
+);
+
+async function saveWorkflowHistory(
+  supportRequestId: string,
+  agentName: string,
+  input: string | undefined,
+  output: string,
+  status: string = "COMPLETED"
+) {
+  await prisma.workflowHistory.create({
+    data: {
+      supportRequestId,
+      agentName,
+      input,
+      output,
+      status,
+    },
+  });
+}
+console.log("\n✓ Communication completed");
+await prisma.supportRequest.update({
+  where: {
+    id: supportRequestId,
+  },
+  data: {
+    status: finalStatus,
+    finalResponse: communicationOutput,
+  },
+});
   // ============================================================
   // WORKFLOW COMPLETE
   // ============================================================

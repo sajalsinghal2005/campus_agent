@@ -1,0 +1,83 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Customer {
+  id            String   @id
+  name          String
+  email         String   @unique
+  accountStatus String   @default("Active")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  orders          Order[]
+  supportRequests SupportRequest[]
+  users           User[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  customerId   String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  customer Customer  @relation(fields: [customerId], references: [id])
+  sessions Session[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Order {
+  id             String    @id
+  customerId     String
+  productName    String
+  amount         Float
+  paymentStatus  String
+  orderStatus    String
+  deliveryStatus String
+  expectedDate   DateTime?
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SupportRequest {
+  id            String   @id @default(cuid())
+  customerId    String
+  message       String
+  status        String
+  finalResponse String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  customer        Customer          @relation(fields: [customerId], references: [id])
+  workflowHistory WorkflowHistory[]
+}
+
+model WorkflowHistory {
+  id               String   @id @default(cuid())
+  supportRequestId String
+  agentName        String
+  input            String?
+  output           String?
+  status           String
+  createdAt        DateTime @default(now())
+
+  supportRequest SupportRequest @relation(fields: [supportRequestId], references: [id], onDelete: Cascade)
+}

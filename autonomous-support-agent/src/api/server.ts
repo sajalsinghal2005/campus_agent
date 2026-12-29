@@ -1,0 +1,115 @@
+import "dotenv/config";
+import cookie from "@fastify/cookie";
+import { login } from "../auth/auth.service.js";
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import { authenticate } from "../auth/auth.middleware.js";
+import { runSupportWorkflow } from "../agents/orchestrator.js";
+
+const app = Fastify({
+  logger: true,
+});
+
+await app.register(cors, {
+  origin: true,
+});
+
+app.get("/health", async () => {
+  return {
+    status: "OK",
+    service: "Autonomous Support Resolution Agent",
+  };
+});
+
+await app.register(cookie);
+
+app.post(
+  "/api/support",
+  { preHandler: authenticate },
+  async (request, reply) => {
+    try {
+      const body = request.body as {
+        message?: string;
+      };
+
+      const { message } = body;
+
+      const customerId = request.customerId;
+
+      if (!customerId || !message) {
+        return reply.status(400).send({
+          error: "message is required",
+        });
+      }
+
+      const result = await runSupportWorkflow(message, customerId);
+
+      return reply.send({
+        status: result.finalStatus,
+        message: result.communicationOutput,
+      });
+    } catch (error) {
+      console.error("Support API Error:", error);
+
+      return reply.status(500).send({
+        error: "Support workflow failed",
+      });
+    }
+  }
+);
+
+app.post("/api/login", async (request, reply) => {
+  const body = request.body as {
+    customerId?: string;
+    password?: string;
+  };
+
+  const { customerId, password } = body;
+
+  if (!customerId || !password) {
+    return reply.status(400).send({
+      error: "customerId and password are required",
+    });
+  }
+
+  const result = await login(customerId, password);
+
+  if (!result.success) {
+    return reply.status(401).send({
+      error: result.message,
+    });
+  }
+
+  if (!result.token) {
+    return reply.status(500).send({
+      error: "Login succeeded without a session token",
+    });
+  }
+
+  reply.setCookie("session", result.token, {
+    httpOnly: true,
+    secure: false,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 7 * 24 * 60 * 60,
+  });
+
+  return reply.send({
+    success: true,
+    customerId: result.customerId,
+  });
+});
+
+const PORT = Number(process.env.PORT) || 4000;
+
+try {
+  await app.listen({
+    port: PORT,
+    host: "0.0.0.0",
+  });
+
+  console.log(`🚀 Support API running on http://localhost:${PORT}`);
+} catch (error) {
+  app.log.error(error);
+  process.exit(1);
+}
