@@ -13,6 +13,11 @@ import {
   executeDeliveryDelay
 } from "../tools/resolution.tool.js";
 import {
+  loadKnowledgeDocument,
+  chunkDocument,
+  searchKnowledge,
+} from "../knowledge/knowledge.service.js";
+import {
   mockIntake,
   mockClassification,
   mockInvestigation,
@@ -348,7 +353,18 @@ Do not fabricate customer or order records.
   // ============================================================
   // 4. POLICY
   // ============================================================
+   const policyDocument = await loadKnowledgeDocument(
+  "delivery-policy.txt"
+);
 
+const policyChunks = chunkDocument(policyDocument, 50);
+
+const knowledgeResults = searchKnowledge(
+  customerQuery,
+  policyChunks
+);
+
+const knowledgeContext = knowledgeResults.join("\n\n");
   console.log("\n▶ Running Policy Agent...");
 
   let policyOutput: string;
@@ -378,10 +394,21 @@ Do not fabricate customer or order records.
 
   } else {
 
-    const result = await run(
-      policyAgent,
-      investigationOutput
-    );
+  const result = await run(
+  policyAgent,
+  `
+Previous Agent Information:
+
+${investigationOutput}
+
+Knowledge Base Context:
+
+${knowledgeContext}
+
+Use the Knowledge Base Context as the primary source
+for determining the applicable company policy.
+`
+);
 
     policyOutput = finalOutputText(result);
   }
@@ -408,6 +435,7 @@ Do not fabricate customer or order records.
   let resolutionOutput = "";
   let verificationOutput = "";
   let executionOutput = "";
+  let approvedAction = "UNKNOWN";
 
 
   // ============================================================
@@ -419,6 +447,8 @@ Do not fabricate customer or order records.
     console.log("\n⚠ Missing information detected.");
 
     console.log("→ Routing to Customer Clarification.");
+
+    approvedAction = "REQUEST_INFORMATION";
 
     resolutionOutput = `
 Resolution Status: NOT_EXECUTED
@@ -553,6 +583,57 @@ const approvedAction = extractResolutionAction(resolutionOutput);
 
 console.log("\nAPPROVED ACTION:");
 console.log(approvedAction);
+
+// ============================================================
+// CUSTOMER CLARIFICATION
+// ============================================================
+
+if (approvedAction === "REQUEST_INFORMATION") {
+
+  console.log("\nℹ Customer clarification required.");
+  console.log("→ Skipping Execution Agent.");
+  console.log("→ Skipping Verification Agent.");
+
+  executionOutput = `
+Execution Status: NOT_REQUIRED
+Action: REQUEST_INFORMATION
+Result: Customer information is required before the support request can proceed.
+Ticket ID: N/A
+Error: None
+`;
+
+  verificationOutput = `
+Verification Status: NOT_REQUIRED
+Resolution Valid: Yes
+Issue Resolved: No
+Pending Actions: Customer must provide the requested information.
+Escalation Required: No
+Reason: The workflow requires additional customer information before execution can continue.
+Next Agent: Communication Agent
+`;
+
+  console.log("\nEXECUTION OUTPUT:");
+  console.log(executionOutput);
+
+  await saveWorkflowHistory(
+    supportRequestId,
+    "Execution Agent",
+    resolutionOutput,
+    executionOutput
+  );
+
+  console.log("\nVERIFICATION OUTPUT:");
+  console.log(verificationOutput);
+
+  await saveWorkflowHistory(
+    supportRequestId,
+    "Verification Agent",
+    executionOutput,
+    verificationOutput
+  );
+
+} else {
+
 console.log("\n▶ Running Execution Agent...");
 
 let executionOutput: string;
@@ -649,6 +730,8 @@ await saveWorkflowHistory(
   resolutionOutput,
   executionOutput
 );
+}
+if (approvedAction !== "REQUEST_INFORMATION") {
     // ============================================================
     // 6. VERIFICATION
     // ============================================================
@@ -671,10 +754,43 @@ await saveWorkflowHistory(
 
     } else {
 
-     const result = await run(
-  verificationAgent,
+     const executionSucceeded =
+  executionOutput.includes("Execution Status: SUCCESS") &&
+  executionOutput.includes(`Action: ${approvedAction}`);
 
-  `
+if (executionSucceeded) {
+
+  verificationOutput = `
+Verification Status: VERIFIED
+Resolution Valid: Yes
+Issue Resolved: Yes
+Pending Actions: None
+Escalation Required: No
+Reason: The approved action ${approvedAction} was successfully executed.
+Next Agent: Communication Agent
+`;
+
+} else if (
+  executionOutput.includes("Execution Status: NOT_REQUIRED") &&
+  approvedAction === "REQUEST_INFORMATION"
+) {
+
+  verificationOutput = `
+Verification Status: NOT_REQUIRED
+Resolution Valid: Yes
+Issue Resolved: No
+Pending Actions: Customer information is required before execution can continue.
+Escalation Required: No
+Reason: The approved action requires customer information before execution.
+Next Agent: Communication Agent
+`;
+
+} else {
+
+  const result = await run(
+    verificationAgent,
+
+    `
 Original Customer Issue:
 ${customerQuery}
 
@@ -687,20 +803,40 @@ ${policyOutput}
 Approved Resolution:
 ${resolutionOutput}
 
-Execution Result:
+EXECUTION EVIDENCE:
+--------------------
 ${executionOutput}
+--------------------
 
 IMPORTANT:
-The Execution Result is the authoritative evidence of whether
-the approved action was actually executed.
 
-Verify the execution result against the approved action.
-Do not require additional evidence that the execution tool
-does not provide.
+The EXECUTION EVIDENCE above is authoritative.
+
+Approved Action:
+${approvedAction}
+
+If the execution evidence contains:
+Execution Status: SUCCESS
+and
+Action: ${approvedAction}
+
+then verification MUST be:
+
+Verification Status: VERIFIED
+Resolution Valid: Yes
+Issue Resolved: Yes
+Escalation Required: No
+
+Do not claim that execution evidence is missing when it is present.
+Do not require tracking numbers, carrier contact, or additional
+evidence if the execution evidence already reports SUCCESS.
+
+Return ONLY the required verification format.
 `
-);
+  );
 
-      verificationOutput = finalOutputText(result);
+  verificationOutput = finalOutputText(result);
+}
     }
 
     console.log("\nVERIFICATION OUTPUT:");
@@ -712,6 +848,7 @@ does not provide.
   executionOutput,
   verificationOutput
 );
+}
   }
 
 
@@ -722,8 +859,13 @@ does not provide.
   // ============================================================
 
   let verificationDecision =
-    getVerificationDecision(verificationOutput);
-
+    approvedAction === "REQUEST_INFORMATION"
+      ? {
+          verified: false,
+          failed: false,
+          escalated: false,
+        }
+      : getVerificationDecision(verificationOutput);
   let replanCount = 0;
 
 
@@ -1081,7 +1223,10 @@ Next Agent:
   let finalStatus: string;
 
 
-  if (policyDecision.missingInformation) {
+  if (
+    approvedAction === "REQUEST_INFORMATION" ||
+    policyDecision.missingInformation
+  ) {
 
     finalStatus =
       "AWAITING_INFORMATION";
@@ -1290,6 +1435,9 @@ If Final Workflow Status is FAILED:
 If Final Workflow Status is AWAITING_INFORMATION:
 
 - Ask only for the missing information.
+- When the approved action is REQUEST_INFORMATION, use the Resolution Result
+  to identify and clearly ask for the missing information.
+- Do not describe the skipped execution or verification as a failure.
 
 If Final Workflow Status is AWAITING_APPROVAL:
 

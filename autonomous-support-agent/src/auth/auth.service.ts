@@ -4,13 +4,25 @@ import { prisma } from "../db/prisma.js";
 
 const SESSION_DAYS = 7;
 
-function hashToken(token: string) {
+export function hashToken(token: string) {
   return crypto
     .createHash("sha256")
     .update(token)
     .digest("hex");
 }
+export async function logout(token: string) {
+  const tokenHash = hashToken(token);
 
+  await prisma.session.deleteMany({
+    where: {
+      tokenHash,
+    },
+  });
+
+  return {
+    success: true,
+  };
+}
 const authPrisma = prisma as unknown as {
   user: {
     findUnique(args: {
@@ -94,4 +106,6 @@ export async function login(
     token,
     customerId: user.customerId,
   };
+
+  
 }

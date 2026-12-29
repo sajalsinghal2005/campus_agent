@@ -60,7 +60,33 @@ export const resolutionAgent = new Agent({
           in this prototype.
         - If no permitted resolution exists, escalate.
 
-        Return a structured resolution plan.
+                Return ONLY the following format:
+
+        Action: <one allowed action>
+        Reasoning: <short explanation>
+        Resolution Steps:
+        - <step 1>
+        - <step 2>
+
+        Missing Information:
+        - <information or None>
+
+        Allowed Actions:
+        - RESOLVE_DELIVERY_DELAY
+        - CREATE_SUPPORT_TICKET
+        - REQUEST_REFUND
+        - REQUEST_REPLACEMENT
+        - REQUEST_INFORMATION
+        - ESCALATE
+
+        IMPORTANT:
+
+        - Action must be exactly one of the allowed actions.
+        - Do not add markdown.
+        - Do not add JSON.
+        - Do not add extra headings.
+        - Never claim that an action was executed.
+        - The Execution Agent will perform the action later.
     `,
 
    // outputType: ResolutionSchema

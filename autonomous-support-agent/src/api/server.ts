@@ -1,17 +1,18 @@
 import "dotenv/config";
 import cookie from "@fastify/cookie";
-import { login } from "../auth/auth.service.js";
+import { login, logout } from "../auth/auth.service.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { authenticate } from "../auth/auth.middleware.js";
 import { runSupportWorkflow } from "../agents/orchestrator.js";
-
+import "../config/openrouter.js";
 const app = Fastify({
   logger: true,
 });
 
 await app.register(cors, {
   origin: true,
+  credentials: true,
 });
 
 app.get("/health", async () => {
@@ -49,12 +50,15 @@ app.post(
         message: result.communicationOutput,
       });
     } catch (error) {
-      console.error("Support API Error:", error);
+  console.error("Support API Error:", error);
 
-      return reply.status(500).send({
-        error: "Support workflow failed",
-      });
-    }
+  return reply.status(500).send({
+    error: "Support workflow failed",
+    details: error instanceof Error
+      ? error.message
+      : String(error),
+  });
+}
   }
 );
 
@@ -99,7 +103,25 @@ app.post("/api/login", async (request, reply) => {
     customerId: result.customerId,
   });
 });
+app.post("/api/logout", async (request, reply) => {
+  const token = request.cookies.session;
 
+  if (token) {
+    await logout(token);
+  }
+
+  reply.clearCookie("session", {
+    httpOnly: true,
+    secure: false,
+    sameSite: "lax",
+    path: "/",
+  });
+
+  return reply.send({
+    success: true,
+    message: "Logged out successfully",
+  });
+});
 const PORT = Number(process.env.PORT) || 4000;
 
 try {
@@ -110,6 +132,6 @@ try {
 
   console.log(`🚀 Support API running on http://localhost:${PORT}`);
 } catch (error) {
-  app.log.error(error);
+  console.error("Support API Error:", error);
   process.exit(1);
 }
