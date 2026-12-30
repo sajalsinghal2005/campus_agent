@@ -3,16 +3,11 @@ import { prisma } from "../db/prisma.js";
 import { intakeAgent } from "./intake.agent.js";
 import { classificationAgent } from "./classification.agent.js";
 import { investigationAgent } from "./investigation.agent.js";
-import { policyAgent } from "./policy.agent.js";
+import { runPolicyAgent } from "./policy.agent.js";
 import { resolutionAgent } from "./resolution.agent.js";
 import { communicationAgent } from "./communication.agent.js";
 import { executionAgent } from "./execution.agent.js";
 import type { ExecutionContext } from "../types/context.js";
-import {
-  loadKnowledgeDocument,
-  chunkDocument,
-  searchKnowledge,
-} from "../knowledge/knowledge.service.js";
 import {
   mockIntake,
   mockClassification,
@@ -564,30 +559,7 @@ Do not fabricate customer or order records.
   // ============================================================
   // 4. POLICY
   // ============================================================
-   const policyDocument = await loadKnowledgeDocument(
-  "delivery-policy.txt"
-);
-
-const policyChunks = chunkDocument(policyDocument, 50);
-
-const knowledgeResults = searchKnowledge(
-  customerQuery,
-  policyChunks
-);
-
-const knowledgeContext = knowledgeResults.join("\n\n");
-const policyInput = `
-Previous Agent Information:
-
-${investigationOutput}
-
-Knowledge Base Context:
-
-${knowledgeContext}
-
-Use the Knowledge Base Context as the primary source
-for determining the applicable company policy.
-`;
+  let policyInput = `Investigation Report:\n${investigationOutput}`;
   console.log("\n▶ Running Policy Agent...");
 
   let policyOutput: string;
@@ -611,13 +583,13 @@ for determining the applicable company policy.
 
       policyOutput = await mockPolicyHumanApproval();
 
-      } else if (scenario === "CREATE_SUPPORT_TICKET") {
+    } else if (scenario === "CREATE_SUPPORT_TICKET") {
 
-        policyOutput = await mockPolicyCreateSupportTicket();
+      policyOutput = await mockPolicyCreateSupportTicket();
 
-      } else if (scenario === "UNVERIFIED_POLICY") {
+    } else if (scenario === "UNVERIFIED_POLICY") {
 
-        policyOutput = await mockPolicyUnverified();
+      policyOutput = await mockPolicyUnverified();
 
     } else {
 
@@ -625,10 +597,9 @@ for determining the applicable company policy.
     }
 
   } else {
-
-  const result = await run(policyAgent, policyInput);
-
-    policyOutput = finalOutputText(result);
+    const policyRun = await runPolicyAgent(investigationOutput);
+    policyInput = policyRun.input;
+    policyOutput = finalOutputText(policyRun.result);
   }
 
   console.log("\nPOLICY OUTPUT:");
@@ -830,9 +801,8 @@ Reason: A valid investigated order ID is required before this action can be exec
     );
 
     if (resolutionRoute === "CUSTOMER_CLARIFICATION") {
-      console.log("\nℹ Customer clarification required.");
-      console.log("→ Skipping Execution Agent.");
-
+      console.log("\n? Customer clarification required.");
+      console.log("? Skipping Execution Agent.");
       executionOutput = `
 Execution Status: NOT_REQUIRED
 Action: REQUEST_INFORMATION
@@ -865,7 +835,7 @@ Reason: The requested action is unknown, unsupported, or not allowed by policy.
 Next Agent: Communication Agent
 `;
     } else {
-      console.log("\n▶ Running Execution Agent...");
+      console.log("\n? Running Execution Agent...");
 
       const executionInput = `
 Customer Issue:
@@ -949,7 +919,6 @@ Use exactly these customer and order IDs, and execute only the approved action.`
         approvedAction
       );
     }
-
   }
 
   if (approvedAction === "REQUEST_INFORMATION" && !executionOutput) {
@@ -973,9 +942,8 @@ Error: None
     verificationOutput
   );
 
- 
 
-    // ============================================================
+  // ============================================================
   // 7. VERIFICATION DECISION
   // ============================================================
 
@@ -995,14 +963,14 @@ Error: None
   // ============================================================
 
   while (
-  verificationDecision.failed &&
-  !verificationDecision.verified &&
-  !verificationDecision.escalated &&
-  !policyDecision.missingInformation &&
-  !policyDecision.approvalRequired &&
-  !policyDecision.escalated &&
-  replanCount < MAX_REPLANS
-) {
+    verificationDecision.failed &&
+    !verificationDecision.verified &&
+    !verificationDecision.escalated &&
+    !policyDecision.missingInformation &&
+    !policyDecision.approvalRequired &&
+    !policyDecision.escalated &&
+    replanCount < MAX_REPLANS
+  ) {
 
     replanCount++;
 
@@ -1091,14 +1059,8 @@ Return a clear resolution plan.
     // RETRY EXECUTION
     // ==========================================================
 
-    const retryOrderId =
-      extractOrderId(investigationOutput);
-
-    let retryApprovedAction =
-      extractResolutionAction(resolutionOutput);
-
-    console.log("\nRETRY ORDER ID:");
-    console.log(retryOrderId);
+    const retryOrderId = extractOrderId(investigationOutput);
+    let retryApprovedAction = extractResolutionAction(resolutionOutput);
 
     const retryRoute = getResolutionRoute(
       retryApprovedAction,
@@ -1120,6 +1082,8 @@ Reason: A valid investigated order ID is required before this action can be exec
 
     approvedAction = retryApprovedAction;
 
+    console.log("\nRETRY ORDER ID:");
+    console.log(retryOrderId);
     console.log("\nRETRY APPROVED ACTION:");
     console.log(retryApprovedAction);
 
@@ -1130,9 +1094,11 @@ Reason: A valid investigated order ID is required before this action can be exec
       resolutionOutput
     );
 
+    executionOutput = "";
+
     if (retryRoute === "CUSTOMER_CLARIFICATION") {
-      console.log("\nℹ Customer clarification required.");
-      console.log("→ Skipping Execution Agent.");
+      console.log("\n? Customer clarification required.");
+      console.log("? Skipping Execution Agent.");
       executionOutput = `
 Execution Status: NOT_REQUIRED
 Action: REQUEST_INFORMATION
@@ -1165,7 +1131,7 @@ Reason: The requested action is unknown, unsupported, or not allowed by policy.
 Next Agent: Communication Agent
 `;
     } else {
-      console.log("\n→ Retrying Execution Agent...");
+      console.log("\n? Retrying Execution Agent...");
 
       const retryExecutionInput = `
 Customer Issue:
@@ -1205,17 +1171,9 @@ Order ID: ${retryOrderId}
             executionAgent,
             `${retryExecutionInput}
 IMPORTANT:
-
-For RESOLVE_DELIVERY_DELAY, call the
-resolve_delivery_delay tool using exactly:
-
-orderId: ${retryOrderId}
-customerId: ${customerId}
-
-Do not infer these values.
-Do not request these values.
-They are explicitly provided by the orchestrator.
-`,
+For RESOLVE_DELIVERY_DELAY, call the resolve_delivery_delay tool
+using exactly orderId ${retryOrderId} and customerId ${customerId}.
+Do not infer or request these values.`,
             {
               context: {
                 customerId,
@@ -1235,8 +1193,7 @@ They are explicitly provided by the orchestrator.
             }
           );
 
-          executionOutput =
-            finalOutputText(retryExecutionResult);
+          executionOutput = finalOutputText(retryExecutionResult);
         } catch (error) {
           executionOutput = executionFailureOutput(
             retryApprovedAction,
@@ -1245,16 +1202,16 @@ They are explicitly provided by the orchestrator.
         }
       }
 
-      verificationOutput = getExecutionVerification(
-        executionOutput,
-        retryApprovedAction
-      );
-
       await saveWorkflowHistory(
         supportRequestId,
         "Execution Agent",
         retryExecutionInput,
         executionOutput
+      );
+
+      verificationOutput = getExecutionVerification(
+        executionOutput,
+        retryApprovedAction
       );
     }
 
@@ -1539,7 +1496,7 @@ Thank you for your patience and understanding.
 
   } else {
 
-const communicationPrompt = `
+    const communicationPrompt = `
 
 You are generating the FINAL customer-facing response.
 

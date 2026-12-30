@@ -1,4 +1,10 @@
-import { Agent } from "@openai/agents";
+import { Agent, run } from "@openai/agents";
+
+import {
+  loadKnowledgeDocument,
+  chunkDocument,
+  searchKnowledge,
+} from "../knowledge/knowledge.service.js";
 
 export const policyAgent = new Agent({
   name: "Policy Agent",
@@ -51,6 +57,16 @@ For delivery issues, consider:
 - Whether the customer has provided enough information
 - Whether a replacement/refund may require additional verification
 
+Knowledge Base Rules:
+
+- Use the retrieved company policy information to determine eligibility.
+- Treat the retrieved policy information as the source of company policy.
+- Do not invent policies that are not present in the retrieved information.
+- If the retrieved policy is insufficient, request additional information
+  or escalate the case.
+- Retrieved policy information does not override existing safety rules.
+- Never authorize financial actions without the required approval.
+
 Return the result in this format:
 
 Policy Status:
@@ -63,3 +79,38 @@ Next Agent:
 Reason:
 `,
 });
+
+export async function runPolicyAgent(
+  investigationQuery: string
+) {
+  // 1. Load knowledge document
+  const document = await loadKnowledgeDocument(
+    "delivery-policy.txt"
+  );
+
+  // 2. Split document into chunks
+  const chunks = await chunkDocument(document);
+
+  // 3. Retrieve the most relevant policy chunks
+  const relevantChunks = await searchKnowledge(
+    investigationQuery,
+    chunks
+  );
+
+  // 4. Prepare the Policy Agent's input
+  const policyInput = `
+Investigation Report:
+${investigationQuery}
+
+Retrieved Company Policy:
+${JSON.stringify(relevantChunks, null, 2)}
+
+Evaluate the customer's eligibility based on the
+retrieved policy and investigation report.
+
+Follow the existing safety rules and output format.
+`;
+
+  // 5. Run the existing Policy Agent
+  return await run(policyAgent, policyInput);
+}
