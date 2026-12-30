@@ -1,7 +1,9 @@
-import { tool } from "@openai/agents";
+import { tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
+import type { ExecutionContext } from "../types/context.js";
+import { prisma } from "../db/prisma.js";
 
-export async function executeDeliveryDelay(
+async function executeDeliveryDelay(
     orderId: string,
     customerId?: string
 ) {
@@ -12,46 +14,76 @@ export async function executeDeliveryDelay(
         };
     }
 
-    const orders = [
-        {
-            orderId: "ORD101",
-            customerId: "CUS101",
-            deliveryStatus: "Delayed"
-        },
-        {
-            orderId: "ORD102",
-            customerId: "CUS102",
-            deliveryStatus: "On Time"
-        },
-        {
-            orderId: "ORD103",
-            customerId: "CUS101",
-            deliveryStatus: "Pending"
-        }
-    ];
+    if (!/^ORD\d+$/i.test(orderId)) {
+        return {
+            success: false,
+            message: "A valid order ID is required."
+        };
+    }
 
-    const order = orders.find(
-        item => item.orderId === orderId
-    );
+    const order = await prisma.order.findFirst({
+        where: {
+            id: orderId,
+            customerId,
+        },
+    });
 
     if (!order) {
         return {
             success: false,
-            message: "Order not found."
+            message: "Order not found for the authenticated customer."
         };
     }
 
-    if (order.customerId !== customerId) {
+    if (order.deliveryStatus === "Resolved") {
         return {
-            success: false,
-            message: "Order does not belong to the authenticated customer."
+            success: true,
+            action: "RESOLVE_DELIVERY_DELAY",
+            customerId,
+            orderId,
+            status: "RESOLVED",
+            message: "The delivery delay was already resolved."
         };
     }
 
-    if (order.deliveryStatus !== "Delayed") {
+    const currentDate = new Date().toISOString().split("T")[0];
+    const expectedDate =
+        order.expectedDate?.toISOString().slice(0, 10);
+
+    if (
+        order.orderStatus !== "In Transit" ||
+        order.deliveryStatus !== "Delayed" ||
+        !expectedDate ||
+        expectedDate >= currentDate
+    ) {
         return {
             success: false,
-            message: "Order is not currently marked as delayed."
+            message: "Order is not in transit beyond its expected delivery date."
+        };
+    }
+
+    const startOfToday = new Date(`${currentDate}T00:00:00.000Z`);
+
+    const updateResult = await prisma.order.updateMany({
+        where: {
+            id: order.id,
+            customerId,
+            orderStatus: "In Transit",
+            deliveryStatus: "Delayed",
+            expectedDate: {
+                lt: startOfToday,
+            },
+        },
+        data: {
+            orderStatus: "Resolved",
+            deliveryStatus: "Resolved",
+        },
+    });
+
+    if (updateResult.count !== 1) {
+        return {
+            success: false,
+            message: "The order changed before the delivery issue could be resolved."
         };
     }
 
@@ -84,10 +116,27 @@ export const resolveDeliveryDelay = tool({
         customerId: z.string()
     }),
 
-    execute: async (args) => {
+    execute: async (
+        args,
+        runContext?: RunContext<ExecutionContext>
+    ) => {
+        const context = runContext?.context;
+
+        if (
+            !context?.customerId ||
+            context.approvedAction !== "RESOLVE_DELIVERY_DELAY" ||
+            args.orderId !== context.orderId ||
+            args.customerId !== context.customerId
+        ) {
+            return {
+                success: false,
+                message: "The execution request does not match the approved action and authenticated context."
+            };
+        }
+
         return executeDeliveryDelay(
             args.orderId,
-            args.customerId
+            context.customerId
         );
     }
 });

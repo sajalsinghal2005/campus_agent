@@ -29,21 +29,29 @@ app.post(
   { preHandler: authenticate },
   async (request, reply) => {
     try {
-      const body = request.body as {
-        message?: string;
-      };
-
-      const { message } = body;
-
-      const customerId = request.customerId;
-
-      if (!customerId || !message) {
+      const body = request.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
         return reply.status(400).send({
           error: "message is required",
         });
       }
 
-      const result = await runSupportWorkflow(message, customerId);
+      const message = (body as Record<string, unknown>).message;
+      const customerId = request.customerId;
+
+      if (!customerId) {
+        return reply.status(401).send({
+          error: "Authentication required",
+        });
+      }
+
+      if (typeof message !== "string" || !message.trim()) {
+        return reply.status(400).send({
+          error: "message is required",
+        });
+      }
+
+      const result = await runSupportWorkflow(message.trim(), customerId);
 
       return reply.send({
         status: result.finalStatus,
@@ -54,9 +62,6 @@ app.post(
 
   return reply.status(500).send({
     error: "Support workflow failed",
-    details: error instanceof Error
-      ? error.message
-      : String(error),
   });
 }
   }
@@ -92,7 +97,7 @@ app.post("/api/login", async (request, reply) => {
 
   reply.setCookie("session", result.token, {
     httpOnly: true,
-    secure: false,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
     maxAge: 7 * 24 * 60 * 60,
@@ -112,7 +117,7 @@ app.post("/api/logout", async (request, reply) => {
 
   reply.clearCookie("session", {
     httpOnly: true,
-    secure: false,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
   });

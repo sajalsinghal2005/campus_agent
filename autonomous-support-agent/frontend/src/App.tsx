@@ -1,8 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowRight,
-  CheckCircle2,
-  Clock3,
   Headphones,
   LogOut,
   MessageCircle,
@@ -26,6 +24,7 @@ function App() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [loading, setLoading] = useState(false);
   const [supportLoading, setSupportLoading] = useState(false);
+  const supportRequestInFlight = useRef(false);
 
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -74,10 +73,11 @@ function App() {
   async function handleSupport(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!message.trim() || supportLoading) {
+    if (!message.trim() || supportRequestInFlight.current) {
       return;
     }
 
+    supportRequestInFlight.current = true;
     const userMessage = message.trim();
 
     setMessage("");
@@ -137,6 +137,7 @@ function App() {
           : "Unable to process your request"
       );
     } finally {
+      supportRequestInFlight.current = false;
       setSupportLoading(false);
     }
   }
@@ -520,7 +521,11 @@ function App() {
                     Agent Activity
                   </p>
                   <p className="mt-1 text-xs text-slate-400">
-                    Live workflow status
+                    {workflowStatus === "processing"
+                      ? "Processing request"
+                      : workflowStatus === "completed"
+                        ? "Workflow complete"
+                        : "Ready"}
                   </p>
                 </div>
 
@@ -537,48 +542,23 @@ function App() {
                   "Policy Agent",
                   "Resolution Agent",
                   "Execution Agent",
-                  "Verification Agent",
+                  "Deterministic Verification",
                   "Communication Agent",
                 ].map((agent, index) => {
-
-                  const completed =
-                    workflowStatus === "completed";
-
-                  const processing =
-                    workflowStatus === "processing";
-
                   return (
                     <div
                       key={agent}
                       className="flex items-center gap-3"
                     >
                       <div
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                          completed
-                            ? "bg-emerald-50 text-emerald-600"
-                            : processing && index === 2
-                            ? "bg-indigo-50 text-indigo-600"
-                            : "bg-slate-100 text-slate-400"
-                        }`}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400"
                       >
-                        {completed ? (
-                          <CheckCircle2 size={15} />
-                        ) : processing && index === 2 ? (
-                          <Clock3 size={15} />
-                        ) : (
-                          <span className="text-[10px]">
-                            {index + 1}
-                          </span>
-                        )}
+                        <span className="text-[10px]">
+                          {index + 1}
+                        </span>
                       </div>
 
-                      <span
-                        className={`text-xs ${
-                          completed
-                            ? "font-medium text-slate-700"
-                            : "text-slate-400"
-                        }`}
-                      >
+                      <span className="text-xs text-slate-500">
                         {agent}
                       </span>
                     </div>

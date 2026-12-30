@@ -4,7 +4,10 @@ export type MockScenario =
   | "HUMAN_APPROVAL"
   | "ESCALATION"
   | "VERIFICATION_FAILURE"
-  |"VERIFICATION_ALWAYS_FAIL";
+  | "VERIFICATION_ALWAYS_FAIL"
+  | "CREATE_SUPPORT_TICKET"
+  | "UNVERIFIED_POLICY"
+  | "UNKNOWN_ACTION";
 
 export async function mockIntake(
   customerQuery: string
@@ -21,6 +24,30 @@ The customer's issue has been received and is ready for investigation.
 `;
 }
 
+export async function mockPolicyCreateSupportTicket() {
+  return `
+Policy Status: APPROVED
+Eligibility: Eligible
+Missing Information: None
+Approval Required: No
+Allowed Action: CREATE_SUPPORT_TICKET
+Next Agent: Resolution Agent
+Reason: A support ticket may be created for this issue.
+`;
+}
+
+export async function mockPolicyUnverified() {
+  return `
+Policy Status: REVIEW_REQUIRED
+Eligibility: Cannot be determined
+Missing Information: None
+Approval Required: No
+Allowed Action: RESOLVE_DELIVERY_DELAY
+Next Agent: Human Support
+Reason: The policy decision could not be verified.
+`;
+}
+
 export async function mockClassification() {
   return `
 Issue Category: Delivery
@@ -32,22 +59,131 @@ Reason: The customer issue requires investigation.
 `;
 }
 
-export async function mockInvestigation() {
+export async function mockResolutionCreateSupportTicket() {
+  return `
+Resolution Status: APPROVED
+Action: CREATE_SUPPORT_TICKET
+Reasoning: A support ticket is the approved way to track this issue.
+Resolution Steps:
+- Create a support ticket for the customer issue.
+
+Missing Information:
+- None
+`;
+}
+
+export async function mockResolutionUnknownAction() {
+  return `
+Resolution Status: APPROVED
+Action: EXECUTE_UNRECOGNIZED_ACTION
+Reasoning: This mock scenario verifies unsupported actions are blocked.
+`;
+}
+
+export function mockExecution(
+  approvedAction: string,
+  orderId: string,
+  scenario: MockScenario,
+  isRetry: boolean,
+  customerId: string
+) {
+  const shouldFail =
+    scenario === "VERIFICATION_ALWAYS_FAIL" ||
+    (scenario === "VERIFICATION_FAILURE" && !isRetry);
+
+  if (shouldFail) {
+    return `
+Execution Status: FAILED
+Action: ${approvedAction}
+Result: Mock execution failed for this retry scenario.
+Ticket ID: N/A
+Error: Mock execution failure
+`;
+  }
+
+  if (approvedAction === "RESOLVE_DELIVERY_DELAY") {
+    const orderBelongsToCustomer =
+      (orderId === "ORD101" && customerId === "CUS101") ||
+      (orderId === "ORD102" && customerId === "CUS102") ||
+      (orderId === "ORD103" && customerId === "CUS101");
+
+    if (!orderBelongsToCustomer || orderId !== "ORD101") {
+      return `
+Execution Status: FAILED
+Action: ${approvedAction}
+Result: The investigated order is not eligible for mock delivery resolution.
+Ticket ID: N/A
+Error: Order not eligible
+`;
+    }
+
+    return `
+Execution Status: SUCCESS
+Action: ${approvedAction}
+Result: Mock delivery resolution completed for investigated order ${orderId}.
+Ticket ID: N/A
+Error: None
+`;
+  }
+
+  if (approvedAction === "CREATE_SUPPORT_TICKET") {
+    return `
+Execution Status: SUCCESS
+Action: ${approvedAction}
+Result: Mock support ticket creation completed.
+Ticket ID: N/A
+Error: None
+`;
+  }
+
+  return `
+Execution Status: FAILED
+Action: ${approvedAction}
+Result: Action is not supported in mock execution.
+Ticket ID: N/A
+Error: Unsupported mock action
+`;
+}
+
+export async function mockInvestigation(
+  customerId: string,
+  missingOrderInformation = false
+) {
+  const orderId = missingOrderInformation
+    ? "None"
+    : customerId === "CUS101"
+      ? "ORD101"
+      : customerId === "CUS102"
+        ? "ORD102"
+        : "None";
+  const expectedDeliveryDate =
+    orderId === "ORD101" || orderId === "ORD102"
+      ? new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .split("T")[0]
+      : "Unknown";
+
   return `
 Customer issue:
 Customer has reported a delivery problem.
 
 Relevant order:
-ORD101
+${orderId}
 
 Current order status:
-In Transit
+${orderId === "ORD101" ? "In Transit" : orderId === "ORD102" ? "Delivered" : "Unknown"}
+
+Delivery status:
+${orderId === "ORD101" ? "Delayed" : orderId === "ORD102" ? "On Time" : "Unknown"}
+
+Expected delivery date:
+${expectedDeliveryDate}
 
 Payment status:
-Paid
+${orderId === "None" ? "Unknown" : "Paid"}
 
 Investigation findings:
-The order requires further processing.
+${orderId === "ORD101" ? "The order requires further processing." : "No delayed order was found for this customer."}
 
 Missing information:
 None
@@ -82,19 +218,6 @@ Result: Delivery delay case has been processed successfully.
 Customer Action Required: No
 `;
 }
-
-export async function mockVerificationNormal() {
-  return `
-Verification Status: VERIFIED
-Resolution Valid: Yes
-Issue Resolved: Yes
-Pending Actions: None
-Escalation Required: No
-Reason: The resolution successfully addresses the customer's issue.
-Next Agent: Communication Agent
-`;
-}
-
 
 /* ============================================================
    MISSING INFORMATION CASE
@@ -153,7 +276,7 @@ Reason: The case requires human intervention.
 
 export async function mockCommunicationNormal() {
   return `
-Your delivery issue has been successfully processed.
+Your delivery issue has been successfully resolved.
 No further action is required from you.
 `;
 }
@@ -172,14 +295,6 @@ Your case has been sent for human approval.
 `;
 }
 
-export async function mockCommunicationEscalation() {
-  return `
-Your issue requires additional assistance.
-We have escalated your case to our support team.
-`;
-}
-
-
 /* ============================================================
    SCENARIO SELECTOR
    ============================================================ */
@@ -197,23 +312,24 @@ export function detectScenario(
   return "VERIFICATION_ALWAYS_FAIL";
 }
   if (
+    query.includes("create support ticket") ||
+    query.includes("support ticket")
+  ) {
+    return "CREATE_SUPPORT_TICKET";
+  }
+  if (query.includes("unknown action")) {
+    return "UNKNOWN_ACTION";
+  }
+  if (query.includes("unverified policy")) {
+    return "UNVERIFIED_POLICY";
+  }
+  if (
   query.includes("verification failure") ||
   query.includes("retry resolution") ||
   query.includes("resolution failed")
 ) {
   return "VERIFICATION_FAILURE";
 }
-
-  // Human approval
-  
-  if (
-    query.includes("approval") ||
-    query.includes("refund")
-  ) {
-    return "HUMAN_APPROVAL";
-  }
-
-  // Missing information
   if (
     query.includes("don't know my order number") ||
     query.includes("dont know my order number") ||
@@ -224,6 +340,15 @@ export function detectScenario(
     query.includes("forgot my order number")
   ) {
     return "MISSING_INFORMATION";
+  }
+
+  // Human approval
+
+  if (
+    query.includes("approval") ||
+    query.includes("refund")
+  ) {
+    return "HUMAN_APPROVAL";
   }
 
   // Human escalation
@@ -238,40 +363,12 @@ export function detectScenario(
   return "NORMAL";
 }
 
-/* ============================================================
-   RE-PLANNING / VERIFICATION FAILURE CASE
-   ============================================================ */
-
-export async function mockPolicyReplan() {
-  return `
-Policy Status: APPROVED
-Eligibility: Eligible
-Missing Information: None
-Approval Required: No
-Allowed Action: RETRY_RESOLUTION
-Next Agent: Resolution Agent
-Reason: The previous resolution attempt was unsuccessful and can be retried.
-`;
-}
-
 export async function mockResolutionFailed() {
   return `
 Resolution Status: FAILED
 Action: RESOLVE_DELIVERY_DELAY
 Result: The previous resolution attempt could not be completed.
 Customer Action Required: No
-`;
-}
-
-export async function mockVerificationFailed() {
-  return `
-Verification Status: FAILED
-Resolution Valid: No
-Issue Resolved: No
-Pending Actions: Delivery resolution must be retried.
-Escalation Required: No
-Reason: The previous resolution attempt did not successfully resolve the issue.
-Next Agent: Resolution Agent
 `;
 }
 
@@ -284,43 +381,12 @@ Customer Action Required: No
 `;
 }
 
-export async function mockVerificationRetrySuccess() {
-  return `
-Verification Status: VERIFIED
-Resolution Valid: Yes
-Issue Resolved: Yes
-Pending Actions: None
-Escalation Required: No
-Reason: The retry successfully resolved the customer's issue.
-Next Agent: Communication Agent
-`;
-}
-
-export async function mockCommunicationReplan() {
-  return `
-Your delivery issue has now been successfully resolved after additional processing.
-No further action is required from you.
-`;
-}
-
 export async function mockResolutionAlwaysFail() {
   return `
 Resolution Status: FAILED
 Action: RESOLVE_DELIVERY_DELAY
 Result: The resolution attempt failed again.
 Customer Action Required: No
-`;
-}
-
-export async function mockVerificationAlwaysFail() {
-  return `
-Verification Status: FAILED
-Resolution Valid: No
-Issue Resolved: No
-Pending Actions: Delivery resolution must be retried.
-Escalation Required: No
-Reason: The resolution attempt failed again.
-Next Agent: Resolution Agent
 `;
 }
 

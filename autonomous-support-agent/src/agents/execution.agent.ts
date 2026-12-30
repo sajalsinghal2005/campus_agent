@@ -1,14 +1,11 @@
 import { Agent } from "@openai/agents";
-import type { CustomerContext } from "../types/context.js";
+import type { ExecutionContext } from "../types/context.js";
 import { getCustomerOrders } from "../tools/order.tool.js";
 import { getCustomerProfile } from "../tools/customer.tool.js";
 import { createTicket } from "../tools/ticket.tool.js";
-import {
-  resolveDeliveryDelay,
-  executeDeliveryDelay
-} from "../tools/resolution.tool.js";
+import { resolveDeliveryDelay } from "../tools/resolution.tool.js";
 
-export const executionAgent = new Agent<CustomerContext>({
+export const executionAgent = new Agent<ExecutionContext>({
     name: "Execution Agent",
 
     model: "openrouter/free",

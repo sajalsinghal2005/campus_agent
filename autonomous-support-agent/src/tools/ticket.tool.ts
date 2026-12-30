@@ -1,18 +1,8 @@
 import { tool, type RunContext } from "@openai/agents";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-
-export interface TicketContext {
-    customerId: string;
-}
-
-const tickets: Array<{
-    ticketId: string;
-    customerId: string;
-    issue: string;
-    category: string;
-    priority: string;
-    status: string;
-}> = [];
+import type { ExecutionContext } from "../types/context.js";
+import { prisma } from "../db/prisma.js";
 
 export const createTicket = tool({
     name: "create_support_ticket",
@@ -22,37 +12,47 @@ export const createTicket = tool({
         The ticket records the customer's issue, category and priority.
     `,
 
-    parameters: z.object({
-        issue: z.string(),
-        category: z.string(),
-        priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"])
-    }),
+    parameters: z.object({}),
 
     execute: async (
-        args,
-        runContext?: RunContext<TicketContext>
+        _args,
+        runContext?: RunContext<ExecutionContext>
     ) => {
-        const customerId = runContext?.context.customerId;
+        const context = runContext?.context;
+        const customerId = context?.customerId;
 
-        if (!customerId) {
+        if (
+            !customerId ||
+            context.approvedAction !== "CREATE_SUPPORT_TICKET" ||
+            !context.supportRequestId ||
+            !context.customerIssue
+        ) {
             return {
                 success: false,
-                message: "Customer identity is unavailable."
+                message: "The execution request does not match the approved action and authenticated context."
             };
         }
 
-        const ticketId = `TKT${String(tickets.length + 1).padStart(3, "0")}`;
+        const ticketId = `TKT-${randomUUID()}`;
 
         const ticket = {
             ticketId,
             customerId,
-            issue: args.issue,
-            category: args.category,
-            priority: args.priority,
+            issue: context.customerIssue,
+            category: context.issueCategory,
+            priority: context.priority,
             status: "OPEN"
         };
 
-        tickets.push(ticket);
+        await prisma.workflowHistory.create({
+            data: {
+                supportRequestId: context.supportRequestId,
+                agentName: "Support Ticket",
+                input: context.customerIssue,
+                output: JSON.stringify(ticket),
+                status: "COMPLETED",
+            },
+        });
 
         return {
             success: true,

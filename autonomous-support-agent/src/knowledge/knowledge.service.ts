@@ -1,10 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const documentsPath = path.join(
-  process.cwd(),
-  "src",
-  "knowledge",
+  path.dirname(fileURLToPath(import.meta.url)),
   "documents"
 );
 
@@ -13,7 +12,7 @@ export async function loadKnowledgeDocument(
 ): Promise<string> {
   const filePath = path.join(documentsPath, fileName);
 
-  const content = await fs.readFile(filePath, "utf-8"); // POLICY FILE KO READ KAREGA
+  const content = await fs.readFile(filePath, "utf-8");
 
   return content;
 }

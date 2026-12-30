@@ -1,41 +1,7 @@
 import { tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
 import type { CustomerContext } from "../types/context.js";
-
-
-
-const orders = [
-    {
-        orderId: "ORD101",
-        customerId: "CUS101",
-        product: "Wireless Headphones",
-        amount: 2499,
-        paymentStatus: "Paid",
-        orderStatus: "In Transit",
-        deliveryStatus: "Delayed",
-        expectedDelivery: "2026-12-24"
-    },
-    {
-        orderId: "ORD102",
-        customerId: "CUS102",
-        product: "Mechanical Keyboard",
-        amount: 3999,
-        paymentStatus: "Paid",
-        orderStatus: "Delivered",
-        deliveryStatus: "On Time",
-        expectedDelivery: "2026-12-22"
-    },
-    {
-        orderId: "ORD103",
-        customerId: "CUS101",
-        product: "Wireless Mouse",
-        amount: 999,
-        paymentStatus: "Paid",
-        orderStatus: "Processing",
-        deliveryStatus: "Pending",
-        expectedDelivery: "2026-12-28"
-    }
-];
+import { prisma } from "../db/prisma.js";
 
 export const getCustomerOrders = tool({
     name: "get_customer_orders",
@@ -61,9 +27,14 @@ export const getCustomerOrders = tool({
             };
         }
 
-        const customerOrders = orders.filter(
-            order => order.customerId === customerId
-        );
+        const customerOrders = await prisma.order.findMany({
+            where: {
+                customerId,
+            },
+            orderBy: {
+                createdAt: "desc",
+            },
+        });
 
         if (customerOrders.length === 0) {
             return {
@@ -75,7 +46,16 @@ export const getCustomerOrders = tool({
         return {
             success: true,
             totalOrders: customerOrders.length,
-            orders: customerOrders
+            orders: customerOrders.map((order) => ({
+                orderId: order.id,
+                customerId: order.customerId,
+                product: order.productName,
+                amount: order.amount,
+                paymentStatus: order.paymentStatus,
+                orderStatus: order.orderStatus,
+                deliveryStatus: order.deliveryStatus,
+                expectedDelivery: order.expectedDate?.toISOString().slice(0, 10) ?? "Unknown",
+            })),
         };
     }
 });

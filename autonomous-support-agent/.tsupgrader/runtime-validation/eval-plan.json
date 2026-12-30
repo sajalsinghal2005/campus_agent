@@ -1,0 +1,49 @@
+{
+  "projectType": "server",
+  "setup": [],
+  "assertions": [
+    {
+      "name": "tsc-no-emit",
+      "kind": "process",
+      "command": "npx",
+      "args": ["tsc", "--noEmit"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "npm",
+      "args": ["test"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "frontend-build",
+      "kind": "process",
+      "command": "npm",
+      "args": ["--prefix", "frontend", "run", "build"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "health-route",
+      "kind": "http-probe",
+      "startCommand": "npm",
+      "startArgs": ["run", "api"],
+      "env": {
+        "PORT": "4317",
+        "MOCK_MODE": "true",
+        "OPENROUTER_API_KEY": "mock-not-used",
+        "DATABASE_URL": "postgresql://mock:mock@127.0.0.1:5432/mock"
+      },
+      "url": "http://127.0.0.1:4317/health",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 90
+    }
+  ]
+}

@@ -23,6 +23,17 @@ export const investigationAgent = new Agent<CustomerContext>({
         payment status and delivery information.
 
         Never fabricate information.
+
+        When investigating delivery delays, compare the expected
+delivery date with the current date provided in the investigation
+request.
+
+If the expected delivery date is before the current date,
+identify the order as past its expected delivery date.
+
+Do not ask the customer for the current date when it is already
+provided by the system.
+
         Request clarification if multiple orders match.
         Do not modify any records
         

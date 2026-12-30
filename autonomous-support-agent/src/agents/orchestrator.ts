@@ -5,13 +5,9 @@ import { classificationAgent } from "./classification.agent.js";
 import { investigationAgent } from "./investigation.agent.js";
 import { policyAgent } from "./policy.agent.js";
 import { resolutionAgent } from "./resolution.agent.js";
-import { verificationAgent } from "./verification.agent.js";
 import { communicationAgent } from "./communication.agent.js";
 import { executionAgent } from "./execution.agent.js";
-import {
-  resolveDeliveryDelay,
-  executeDeliveryDelay
-} from "../tools/resolution.tool.js";
+import type { ExecutionContext } from "../types/context.js";
 import {
   loadKnowledgeDocument,
   chunkDocument,
@@ -25,19 +21,19 @@ import {
   mockPolicyMissingInformation,
   mockPolicyHumanApproval,
   mockPolicyEscalation,
+  mockPolicyCreateSupportTicket,
+  mockPolicyUnverified,
   mockResolutionNormal,
-  mockVerificationNormal,
+  mockResolutionCreateSupportTicket,
+  mockResolutionUnknownAction,
+  mockExecution,
   mockCommunicationNormal,
   mockCommunicationMissingInformation,
   mockCommunicationHumanApproval,
-  mockCommunicationEscalation,
   detectScenario,
   mockResolutionFailed,
-  mockVerificationFailed,
   mockResolutionRetry,
-  mockVerificationRetrySuccess,
   mockResolutionAlwaysFail,
-  mockVerificationAlwaysFail,
 } from "./mockAgents.js";
 
 
@@ -45,6 +41,32 @@ const MAX_REPLANS = 2;
 
 const MOCK_MODE = process.env.MOCK_MODE === "true";
 
+type WorkflowPersistence = {
+  supportRequest: {
+    create(args: {
+      data: {
+        customerId: string;
+        message: string;
+        status: string;
+      };
+    }): Promise<{ id: string }>;
+    update(args: {
+      where: { id: string };
+      data: { status: string; finalResponse: string };
+    }): Promise<unknown>;
+  };
+  workflowHistory: {
+    create(args: {
+      data: {
+        supportRequestId: string;
+        agentName: string;
+        input: string | undefined;
+        output: string;
+        status: string;
+      };
+    }): Promise<unknown>;
+  };
+};
 
 // ============================================================
 // HELPER FUNCTIONS
@@ -65,6 +87,11 @@ function finalOutputText(output: any): string {
 
 function getPolicyDecision(policyOutput: string) {
   const lower = policyOutput.toLowerCase();
+  const policyStatus =
+    lower.match(/policy status:\s*([a-z_]+)/)?.[1];
+  const verified =
+    policyStatus === "approved" ||
+    policyStatus === "approved_with_authorization";
 
   const approvalRequired =
     lower.includes("approval required: yes");
@@ -79,11 +106,68 @@ function getPolicyDecision(policyOutput: string) {
     lower.includes("allowed action: none");
 
   return {
+    verified,
     approvalRequired,
     missingInformation,
     escalated,
   };
 }
+
+function extractPolicyAllowedAction(policyOutput: string): string {
+  const match = policyOutput.match(
+    /^\s*Allowed Action:\s*([A-Z_]+)\s*$/im
+  );
+
+  return match?.[1]?.toUpperCase() ?? "UNKNOWN";
+}
+
+function getResolutionRoute(
+  approvedAction: string,
+  policyAllowedAction: string,
+  orderId: string
+):
+  | "CUSTOMER_CLARIFICATION"
+  | "HUMAN_APPROVAL"
+  | "HUMAN_SUPPORT"
+  | "EXECUTION_AGENT" {
+  if (approvedAction === "REQUEST_INFORMATION") {
+    return "CUSTOMER_CLARIFICATION";
+  }
+
+  if (approvedAction === "ESCALATE") {
+    return "HUMAN_SUPPORT";
+  }
+
+  if (
+    approvedAction === "REQUEST_REFUND" ||
+    approvedAction === "REQUEST_REPLACEMENT"
+  ) {
+    return policyAllowedAction === approvedAction
+      ? "HUMAN_APPROVAL"
+      : "HUMAN_SUPPORT";
+  }
+
+  if (
+    approvedAction !== "RESOLVE_DELIVERY_DELAY" &&
+    approvedAction !== "CREATE_SUPPORT_TICKET"
+  ) {
+    return "HUMAN_SUPPORT";
+  }
+
+  if (policyAllowedAction !== approvedAction) {
+    return "HUMAN_SUPPORT";
+  }
+
+  if (
+    approvedAction === "RESOLVE_DELIVERY_DELAY" &&
+    orderId === "UNKNOWN"
+  ) {
+    return "CUSTOMER_CLARIFICATION";
+  }
+
+  return "EXECUTION_AGENT";
+}
+
 function extractResolutionAction(resolutionOutput: string): string {
   const allowedActions = [
     "RESOLVE_DELIVERY_DELAY",
@@ -169,32 +253,152 @@ function extractResolutionAction(resolutionOutput: string): string {
   return "UNKNOWN";
 }
 function extractOrderId(investigationOutput: string): string {
-  const match = investigationOutput.match(
-    /\bORD\d+\b/i
+  const orderIds = new Set(
+    [...investigationOutput.matchAll(/\bORD\d+\b/gi)]
+      .map((match) => match[0].toUpperCase())
+  );
+  const [orderId] = orderIds;
+
+  return orderIds.size === 1 && orderId ? orderId : "UNKNOWN";
+}
+
+function extractClassificationValue(
+  classificationOutput: string,
+  label: string,
+  fallback: string
+): string {
+  const match = classificationOutput.match(
+    new RegExp(`^${label}:\\s*(.+)$`, "im")
   );
 
-  return match?.[0]?.toUpperCase() ?? "UNKNOWN";
+  return match?.[1]?.trim() || fallback;
+}
+
+function extractClassificationPriority(
+  classificationOutput: string
+): ExecutionContext["priority"] {
+  const candidate = extractClassificationValue(
+    classificationOutput,
+    "Priority",
+    "MEDIUM"
+  ).toUpperCase();
+  const priorities = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;
+
+  return priorities.find((priority) => priority === candidate) ?? "MEDIUM";
 }
 function getVerificationDecision(verificationOutput: string) {
   const lower = verificationOutput.toLowerCase();
+  const status =
+    lower.match(/verification status:\s*([a-z_]+)/)?.[1];
 
-  const verified =
-    lower.includes("verification status: verified") ||
-    lower.includes("resolution valid: yes");
+  if (
+    status === "escalated" ||
+    status === "escalation_required" ||
+    lower.includes("escalation required: yes")
+  ) {
+    return {
+      verified: false,
+      failed: false,
+      escalated: true,
+    };
+  }
 
-  const failed =
-    lower.includes("verification status: failed") ||
-    lower.includes("resolution valid: no");
+  if (status === "not_required" || status === "pending_approval") {
+    return {
+      verified: false,
+      failed: false,
+      escalated: false,
+    };
+  }
 
-  const escalated =
-    lower.includes("escalation required: yes") ||
-    lower.includes("escalated");
+  if (status === "verified") {
+    return {
+      verified: true,
+      failed: false,
+      escalated: false,
+    };
+  }
+
+  if (status === "failed") {
+    return {
+      verified: false,
+      failed: true,
+      escalated: false,
+    };
+  }
+
+  const verified = lower.includes("resolution valid: yes");
+  const failed = lower.includes("resolution valid: no");
 
   return {
-    verified,
-    failed,
-    escalated,
+    verified: verified && !failed,
+    failed: failed && !verified,
+    escalated: false,
   };
+}
+
+function getExecutionVerification(
+  executionOutput: string,
+  approvedAction: string
+): string {
+  const executionSucceeded =
+    executionOutput.includes("Execution Status: SUCCESS") &&
+    executionOutput.includes(`Action: ${approvedAction}`);
+
+  if (executionSucceeded) {
+    return `
+Verification Status: VERIFIED
+Resolution Valid: Yes
+Issue Resolved: ${approvedAction === "RESOLVE_DELIVERY_DELAY" ? "Yes" : "No"}
+Pending Actions: None
+Escalation Required: No
+Reason: The approved action ${approvedAction} was successfully executed.
+Next Agent: Communication Agent
+`;
+  }
+
+  if (
+    approvedAction === "REQUEST_INFORMATION" &&
+    executionOutput.includes("Execution Status: NOT_REQUIRED")
+  ) {
+    return `
+Verification Status: NOT_REQUIRED
+Resolution Valid: Yes
+Issue Resolved: No
+Pending Actions: Customer information is required before execution can continue.
+Escalation Required: No
+Reason: The approved action requires customer information before execution.
+Next Agent: Communication Agent
+`;
+  }
+
+  return `
+Verification Status: FAILED
+Resolution Valid: No
+Issue Resolved: No
+Pending Actions: Retry or correct the approved action execution.
+Escalation Required: No
+Reason: The approved action was not successfully executed.
+Next Agent: Resolution Agent
+`;
+}
+
+function executionFailureOutput(
+  approvedAction: string,
+  error: unknown
+): string {
+  const message =
+    error instanceof Error ? error.message : String(error);
+
+  console.error("Execution Agent failed:", message);
+
+  return `
+Execution Status: FAILED
+Action: ${approvedAction}
+Result: The approved action could not be executed.
+Ticket ID: N/A
+Error: ${message}
+`;
 }
 
 
@@ -204,9 +408,10 @@ function getVerificationDecision(verificationOutput: string) {
 
 export async function runSupportWorkflow(
   customerQuery: string,
-  customerId: string
+  customerId: string,
+  workflowPersistence: WorkflowPersistence = prisma
 ) {
-    const supportRequest = await prisma.supportRequest.create({
+    const supportRequest = await workflowPersistence.supportRequest.create({
     data: {
       customerId,
       message: customerQuery,
@@ -302,19 +507,13 @@ export async function runSupportWorkflow(
 
   let investigationOutput: string;
 
-  if (MOCK_MODE) {
-
-    investigationOutput = await mockInvestigation();
-
-  } else {
-
-    const result = await run(
-
-      investigationAgent,
-
-      `
+  const currentDate = new Date().toISOString().split("T")[0];
+  const investigationInput = `
 Original Customer Issue:
 ${customerQuery}
+
+Current Date:
+${currentDate}
 
 Intake Report:
 ${intakeOutput}
@@ -326,8 +525,20 @@ Investigate the customer's issue using the available
 order retrieval tools.
 
 Do not fabricate customer or order records.
-`,
+`;
 
+  if (MOCK_MODE) {
+
+    investigationOutput = await mockInvestigation(
+      customerId,
+      scenario === "MISSING_INFORMATION"
+    );
+
+  } else {
+
+    const result = await run(
+      investigationAgent,
+      investigationInput,
       {
         context: {
           customerId: customerId,
@@ -345,7 +556,7 @@ Do not fabricate customer or order records.
   await saveWorkflowHistory(
   supportRequestId,
   "Investigation Agent",
-  classificationOutput,
+  investigationInput,
   investigationOutput
 );
 
@@ -365,6 +576,18 @@ const knowledgeResults = searchKnowledge(
 );
 
 const knowledgeContext = knowledgeResults.join("\n\n");
+const policyInput = `
+Previous Agent Information:
+
+${investigationOutput}
+
+Knowledge Base Context:
+
+${knowledgeContext}
+
+Use the Knowledge Base Context as the primary source
+for determining the applicable company policy.
+`;
   console.log("\n▶ Running Policy Agent...");
 
   let policyOutput: string;
@@ -374,7 +597,8 @@ const knowledgeContext = knowledgeResults.join("\n\n");
     if (
       scenario === "NORMAL" ||
       scenario === "VERIFICATION_FAILURE" ||
-      scenario === "VERIFICATION_ALWAYS_FAIL"
+      scenario === "VERIFICATION_ALWAYS_FAIL" ||
+      scenario === "UNKNOWN_ACTION"
     ) {
 
       policyOutput = await mockPolicyNormal();
@@ -387,6 +611,14 @@ const knowledgeContext = knowledgeResults.join("\n\n");
 
       policyOutput = await mockPolicyHumanApproval();
 
+      } else if (scenario === "CREATE_SUPPORT_TICKET") {
+
+        policyOutput = await mockPolicyCreateSupportTicket();
+
+      } else if (scenario === "UNVERIFIED_POLICY") {
+
+        policyOutput = await mockPolicyUnverified();
+
     } else {
 
       policyOutput = await mockPolicyEscalation();
@@ -394,21 +626,7 @@ const knowledgeContext = knowledgeResults.join("\n\n");
 
   } else {
 
-  const result = await run(
-  policyAgent,
-  `
-Previous Agent Information:
-
-${investigationOutput}
-
-Knowledge Base Context:
-
-${knowledgeContext}
-
-Use the Knowledge Base Context as the primary source
-for determining the applicable company policy.
-`
-);
+  const result = await run(policyAgent, policyInput);
 
     policyOutput = finalOutputText(result);
   }
@@ -418,7 +636,7 @@ for determining the applicable company policy.
   await saveWorkflowHistory(
   supportRequestId,
   "Policy Agent",
-  investigationOutput,
+  policyInput,
   policyOutput
 );
 
@@ -428,6 +646,7 @@ for determining the applicable company policy.
   // ============================================================
 
   const policyDecision = getPolicyDecision(policyOutput);
+  const policyAllowedAction = extractPolicyAllowedAction(policyOutput);
 
   console.log("\nPolicy Decision:");
   console.log(policyDecision);
@@ -456,18 +675,27 @@ Action: REQUEST_INFORMATION
 Reason: Required customer information is missing.
 `;
 
-    verificationOutput = `
-Verification Status: PENDING
-Resolution Valid: No
-Issue Resolved: No
-Pending Actions: Customer must provide required information.
-Escalation Required: No
-Reason: Missing information.
-Next Agent: Communication Agent
+    executionOutput = `
+Execution Status: NOT_REQUIRED
+Action: REQUEST_INFORMATION
+Result: Customer information is required before the support request can proceed.
+Ticket ID: N/A
+Error: None
 `;
 
+    verificationOutput = getExecutionVerification(
+      executionOutput,
+      approvedAction
+    );
 
-  } else if (policyDecision.escalated) {
+    await saveWorkflowHistory(
+      supportRequestId,
+      "Resolution Agent",
+      policyInput,
+      resolutionOutput
+    );
+
+  } else if (policyDecision.escalated || !policyDecision.verified) {
 
     console.log("\n⚠ Policy requires human support.");
 
@@ -521,28 +749,7 @@ Next Agent: Communication Agent
 
     console.log("\n▶ Running Resolution Agent...");
 
-    if (MOCK_MODE) {
-
-      if (scenario === "VERIFICATION_FAILURE") {
-
-        resolutionOutput = await mockResolutionFailed();
-
-      } else if (scenario === "VERIFICATION_ALWAYS_FAIL") {
-
-        resolutionOutput = await mockResolutionAlwaysFail();
-
-      } else {
-
-        resolutionOutput = await mockResolutionNormal();
-      }
-
-    } else {
-
-      const result = await run(
-
-        resolutionAgent,
-
-        `
+    const resolutionInput = `
 Customer Issue:
 ${intakeOutput}
 
@@ -554,9 +761,34 @@ ${investigationOutput}
 
 Policy:
 ${policyOutput}
-`
+`;
 
-      );
+    if (MOCK_MODE) {
+
+      if (scenario === "VERIFICATION_FAILURE") {
+
+        resolutionOutput = await mockResolutionFailed();
+
+      } else if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+
+        resolutionOutput = await mockResolutionAlwaysFail();
+
+      } else if (scenario === "CREATE_SUPPORT_TICKET") {
+
+        resolutionOutput = await mockResolutionCreateSupportTicket();
+
+      } else if (scenario === "UNKNOWN_ACTION") {
+
+        resolutionOutput = await mockResolutionUnknownAction();
+
+      } else {
+
+        resolutionOutput = await mockResolutionNormal();
+      }
+
+    } else {
+
+      const result = await run(resolutionAgent, resolutionInput);
 
       resolutionOutput = finalOutputText(result);
     }
@@ -564,121 +796,78 @@ ${policyOutput}
     console.log("\nRESOLUTION OUTPUT:");
     console.log(resolutionOutput);
 
+    const orderId = extractOrderId(investigationOutput);
+    approvedAction = extractResolutionAction(resolutionOutput);
+
+    console.log("\nINVESTIGATED ORDER ID:");
+    console.log(orderId);
+    console.log("\nAPPROVED ACTION:");
+    console.log(approvedAction);
+
+    const resolutionRoute = getResolutionRoute(
+      approvedAction,
+      policyAllowedAction,
+      orderId
+    );
+
+    if (
+      resolutionRoute === "CUSTOMER_CLARIFICATION" &&
+      approvedAction !== "REQUEST_INFORMATION"
+    ) {
+      approvedAction = "REQUEST_INFORMATION";
+      resolutionOutput = `
+Resolution Status: NOT_EXECUTED
+Action: REQUEST_INFORMATION
+Reason: A valid investigated order ID is required before this action can be executed.
+`;
+    }
+
     await saveWorkflowHistory(
-  supportRequestId,
-  "Resolution Agent",
-  policyOutput,
-  resolutionOutput
-);
+      supportRequestId,
+      "Resolution Agent",
+      resolutionInput,
+      resolutionOutput
+    );
 
-  // ============================================================
-// 5B. EXECUTION
-// ============================================================
-const orderId = extractOrderId(investigationOutput);
+    if (resolutionRoute === "CUSTOMER_CLARIFICATION") {
+      console.log("\nℹ Customer clarification required.");
+      console.log("→ Skipping Execution Agent.");
 
-console.log("\nINVESTIGATED ORDER ID:");
-console.log(orderId);
-
-const approvedAction = extractResolutionAction(resolutionOutput);
-
-console.log("\nAPPROVED ACTION:");
-console.log(approvedAction);
-
-// ============================================================
-// CUSTOMER CLARIFICATION
-// ============================================================
-
-if (approvedAction === "REQUEST_INFORMATION") {
-
-  console.log("\nℹ Customer clarification required.");
-  console.log("→ Skipping Execution Agent.");
-  console.log("→ Skipping Verification Agent.");
-
-  executionOutput = `
+      executionOutput = `
 Execution Status: NOT_REQUIRED
 Action: REQUEST_INFORMATION
-Result: Customer information is required before the support request can proceed.
+Result: Customer information is required before execution can continue.
 Ticket ID: N/A
 Error: None
 `;
-
-  verificationOutput = `
-Verification Status: NOT_REQUIRED
-Resolution Valid: Yes
+      verificationOutput = getExecutionVerification(
+        executionOutput,
+        approvedAction
+      );
+    } else if (resolutionRoute === "HUMAN_APPROVAL") {
+      verificationOutput = `
+Verification Status: PENDING_APPROVAL
+Resolution Valid: No
 Issue Resolved: No
-Pending Actions: Customer must provide the requested information.
+Pending Actions: Human approval is required before the requested action can proceed.
 Escalation Required: No
-Reason: The workflow requires additional customer information before execution can continue.
+Reason: The approved action requires human approval.
 Next Agent: Communication Agent
 `;
-
-  console.log("\nEXECUTION OUTPUT:");
-  console.log(executionOutput);
-
-  await saveWorkflowHistory(
-    supportRequestId,
-    "Execution Agent",
-    resolutionOutput,
-    executionOutput
-  );
-
-  console.log("\nVERIFICATION OUTPUT:");
-  console.log(verificationOutput);
-
-  await saveWorkflowHistory(
-    supportRequestId,
-    "Verification Agent",
-    executionOutput,
-    verificationOutput
-  );
-
-} else {
-
-console.log("\n▶ Running Execution Agent...");
-
-let executionOutput: string;
-
-if (MOCK_MODE) {
-
-  if (approvedAction === "RESOLVE_DELIVERY_DELAY") {
-
-  console.log("🔥 ABOUT TO CALL executeDeliveryDelay()");
-
-const executionResult = await executeDeliveryDelay(
-  "ORD101",
-  customerId
-);
-
-console.log("🔥 executeDeliveryDelay() RETURNED:");
-console.log(executionResult);
-console.log("🔥 ACTUAL executeDeliveryDelay() CALLED");
-
-    executionOutput = `
-Execution Status: ${
-      executionResult.success ? "SUCCESS" : "FAILED"
-    }
-Action: ${approvedAction}
-Result: ${executionResult.message}
-Tool: resolve_delivery_delay
-Order ID: ${executionResult.orderId ?? "UNKNOWN"}
-Status: ${executionResult.status ?? "FAILED"}
+    } else if (resolutionRoute === "HUMAN_SUPPORT") {
+      verificationOutput = `
+Verification Status: ESCALATED
+Resolution Valid: No
+Issue Resolved: No
+Pending Actions: Human support review is required.
+Escalation Required: Yes
+Reason: The requested action is unknown, unsupported, or not allowed by policy.
+Next Agent: Communication Agent
 `;
+    } else {
+      console.log("\n▶ Running Execution Agent...");
 
-  } else {
-
-    executionOutput = `
-Execution Status: FAILED
-Action: ${approvedAction}
-Result: Action is not supported in mock execution.
-`;
-
-  }
-
-} else {
-const result = await run(
-  executionAgent,
-
-  `
+      const executionInput = `
 Customer Issue:
 ${customerQuery}
 
@@ -700,157 +889,89 @@ ${approvedAction}
 EXECUTION CONTEXT:
 Customer ID: ${customerId}
 Order ID: ${orderId}
+`;
 
-IMPORTANT:
-For RESOLVE_DELIVERY_DELAY, call the resolve_delivery_delay tool
-using exactly these execution parameters:
-
-orderId: ${orderId}
-customerId: ${customerId}
-
-Do not try to infer or request these values.
-They are explicitly provided by the orchestrator.
-`,
-  {
-    context: {
-      customerId: customerId,
-    },
-  }
-);
-
-    executionOutput = finalOutputText(result);
-}
-
-console.log("\nEXECUTION OUTPUT:");
-console.log(executionOutput);
-
-await saveWorkflowHistory(
-  supportRequestId,
-  "Execution Agent",
-  resolutionOutput,
-  executionOutput
-);
-}
-if (approvedAction !== "REQUEST_INFORMATION") {
-    // ============================================================
-    // 6. VERIFICATION
-    // ============================================================
-
-    console.log("\n▶ Running Verification Agent...");
-
-    if (MOCK_MODE) {
-
-      if (
-        scenario === "VERIFICATION_FAILURE" ||
-        scenario === "VERIFICATION_ALWAYS_FAIL"
-      ) {
-
-        verificationOutput = await mockVerificationFailed();
-
+      if (MOCK_MODE) {
+        executionOutput = mockExecution(
+          approvedAction,
+          orderId,
+          scenario,
+          false,
+          customerId
+        );
       } else {
+        try {
+          const result = await run(
+            executionAgent,
+            `${executionInput}
+IMPORTANT:
+Use exactly these customer and order IDs, and execute only the approved action.`,
+            {
+              context: {
+                customerId,
+                approvedAction,
+                orderId,
+                supportRequestId,
+                customerIssue: customerQuery,
+                issueCategory: extractClassificationValue(
+                  classificationOutput,
+                  "Issue Category",
+                  "Other"
+                ),
+                priority: extractClassificationPriority(
+                  classificationOutput
+                ),
+              },
+            }
+          );
 
-        verificationOutput = await mockVerificationNormal();
+          executionOutput = finalOutputText(result);
+        } catch (error) {
+          executionOutput = executionFailureOutput(
+            approvedAction,
+            error
+          );
+        }
       }
 
-    } else {
+      console.log("\nEXECUTION OUTPUT:");
+      console.log(executionOutput);
 
-     const executionSucceeded =
-  executionOutput.includes("Execution Status: SUCCESS") &&
-  executionOutput.includes(`Action: ${approvedAction}`);
+      await saveWorkflowHistory(
+        supportRequestId,
+        "Execution Agent",
+        executionInput,
+        executionOutput
+      );
 
-if (executionSucceeded) {
-
-  verificationOutput = `
-Verification Status: VERIFIED
-Resolution Valid: Yes
-Issue Resolved: Yes
-Pending Actions: None
-Escalation Required: No
-Reason: The approved action ${approvedAction} was successfully executed.
-Next Agent: Communication Agent
-`;
-
-} else if (
-  executionOutput.includes("Execution Status: NOT_REQUIRED") &&
-  approvedAction === "REQUEST_INFORMATION"
-) {
-
-  verificationOutput = `
-Verification Status: NOT_REQUIRED
-Resolution Valid: Yes
-Issue Resolved: No
-Pending Actions: Customer information is required before execution can continue.
-Escalation Required: No
-Reason: The approved action requires customer information before execution.
-Next Agent: Communication Agent
-`;
-
-} else {
-
-  const result = await run(
-    verificationAgent,
-
-    `
-Original Customer Issue:
-${customerQuery}
-
-Investigation Result:
-${investigationOutput}
-
-Policy Decision:
-${policyOutput}
-
-Approved Resolution:
-${resolutionOutput}
-
-EXECUTION EVIDENCE:
---------------------
-${executionOutput}
---------------------
-
-IMPORTANT:
-
-The EXECUTION EVIDENCE above is authoritative.
-
-Approved Action:
-${approvedAction}
-
-If the execution evidence contains:
-Execution Status: SUCCESS
-and
-Action: ${approvedAction}
-
-then verification MUST be:
-
-Verification Status: VERIFIED
-Resolution Valid: Yes
-Issue Resolved: Yes
-Escalation Required: No
-
-Do not claim that execution evidence is missing when it is present.
-Do not require tracking numbers, carrier contact, or additional
-evidence if the execution evidence already reports SUCCESS.
-
-Return ONLY the required verification format.
-`
-  );
-
-  verificationOutput = finalOutputText(result);
-}
+      verificationOutput = getExecutionVerification(
+        executionOutput,
+        approvedAction
+      );
     }
 
-    console.log("\nVERIFICATION OUTPUT:");
-    console.log(verificationOutput);
-
-    await saveWorkflowHistory(
-  supportRequestId,
-  "Verification Agent",
-  executionOutput,
-  verificationOutput
-);
-}
   }
 
+  if (approvedAction === "REQUEST_INFORMATION" && !executionOutput) {
+    executionOutput = `
+Execution Status: NOT_REQUIRED
+Action: REQUEST_INFORMATION
+Result: Customer information is required before execution can continue.
+Ticket ID: N/A
+Error: None
+`;
+    verificationOutput = getExecutionVerification(
+      executionOutput,
+      approvedAction
+    );
+  }
+
+  await saveWorkflowHistory(
+    supportRequestId,
+    "Deterministic Verification",
+    executionOutput,
+    verificationOutput
+  );
 
  
 
@@ -898,26 +1019,7 @@ Return ONLY the required verification format.
     // RETRY RESOLUTION
     // ==========================================================
 
-    if (MOCK_MODE) {
-
-      if (scenario === "VERIFICATION_ALWAYS_FAIL") {
-
-        resolutionOutput =
-          await mockResolutionAlwaysFail();
-
-      } else {
-
-        resolutionOutput =
-          await mockResolutionRetry();
-
-      }
-
-    } else {
-
-      const retryResolutionResult = await run(
-        resolutionAgent,
-
-        `
+    const retryResolutionInput = `
 You are retrying an unsuccessful customer support resolution.
 
 The previous verification failed.
@@ -953,7 +1055,27 @@ Important rules:
 - If information is missing, request the required information.
 
 Return a clear resolution plan.
-`
+`;
+
+    if (MOCK_MODE) {
+
+      if (scenario === "VERIFICATION_ALWAYS_FAIL") {
+
+        resolutionOutput =
+          await mockResolutionAlwaysFail();
+
+      } else {
+
+        resolutionOutput =
+          await mockResolutionRetry();
+
+      }
+
+    } else {
+
+      const retryResolutionResult = await run(
+        resolutionAgent,
+        retryResolutionInput
       );
 
       resolutionOutput =
@@ -972,63 +1094,80 @@ Return a clear resolution plan.
     const retryOrderId =
       extractOrderId(investigationOutput);
 
-    const retryApprovedAction =
+    let retryApprovedAction =
       extractResolutionAction(resolutionOutput);
 
     console.log("\nRETRY ORDER ID:");
     console.log(retryOrderId);
 
+    const retryRoute = getResolutionRoute(
+      retryApprovedAction,
+      policyAllowedAction,
+      retryOrderId
+    );
+
+    if (
+      retryRoute === "CUSTOMER_CLARIFICATION" &&
+      retryApprovedAction !== "REQUEST_INFORMATION"
+    ) {
+      retryApprovedAction = "REQUEST_INFORMATION";
+      resolutionOutput = `
+Resolution Status: NOT_EXECUTED
+Action: REQUEST_INFORMATION
+Reason: A valid investigated order ID is required before this action can be executed.
+`;
+    }
+
+    approvedAction = retryApprovedAction;
+
     console.log("\nRETRY APPROVED ACTION:");
     console.log(retryApprovedAction);
 
-    console.log("\n→ Retrying Execution Agent...");
+    await saveWorkflowHistory(
+      supportRequestId,
+      "Resolution Agent",
+      retryResolutionInput,
+      resolutionOutput
+    );
 
-
-    if (MOCK_MODE) {
-
-      if (
-        retryApprovedAction ===
-        "RESOLVE_DELIVERY_DELAY"
-      ) {
-
-        const retryExecutionResult =
-          await executeDeliveryDelay(
-            retryOrderId,
-            customerId
-          );
-
-        executionOutput = `
-Execution Status: ${
-          retryExecutionResult.success
-            ? "SUCCESS"
-            : "FAILED"
-        }
-Action: ${retryApprovedAction}
-Result: ${retryExecutionResult.message}
-Tool: resolve_delivery_delay
-Order ID: ${
-          retryExecutionResult.orderId ?? "UNKNOWN"
-        }
-Status: ${
-          retryExecutionResult.status ?? "FAILED"
-        }
+    if (retryRoute === "CUSTOMER_CLARIFICATION") {
+      console.log("\nℹ Customer clarification required.");
+      console.log("→ Skipping Execution Agent.");
+      executionOutput = `
+Execution Status: NOT_REQUIRED
+Action: REQUEST_INFORMATION
+Result: Customer information is required before execution can continue.
+Ticket ID: N/A
+Error: None
 `;
-
-      } else {
-
-        executionOutput = `
-Execution Status: FAILED
-Action: ${retryApprovedAction}
-Result: Action is not supported in mock execution.
+      verificationOutput = getExecutionVerification(
+        executionOutput,
+        retryApprovedAction
+      );
+    } else if (retryRoute === "HUMAN_APPROVAL") {
+      verificationOutput = `
+Verification Status: PENDING_APPROVAL
+Resolution Valid: No
+Issue Resolved: No
+Pending Actions: Human approval is required before the requested action can proceed.
+Escalation Required: No
+Reason: The approved action requires human approval.
+Next Agent: Communication Agent
 `;
-      }
-
+    } else if (retryRoute === "HUMAN_SUPPORT") {
+      verificationOutput = `
+Verification Status: ESCALATED
+Resolution Valid: No
+Issue Resolved: No
+Pending Actions: Human support review is required.
+Escalation Required: Yes
+Reason: The requested action is unknown, unsupported, or not allowed by policy.
+Next Agent: Communication Agent
+`;
     } else {
+      console.log("\n→ Retrying Execution Agent...");
 
-      const retryExecutionResult = await run(
-        executionAgent,
-
-        `
+      const retryExecutionInput = `
 Customer Issue:
 ${customerQuery}
 
@@ -1048,10 +1187,23 @@ Approved Action:
 ${retryApprovedAction}
 
 EXECUTION CONTEXT:
-
 Customer ID: ${customerId}
 Order ID: ${retryOrderId}
+`;
 
+      if (MOCK_MODE) {
+        executionOutput = mockExecution(
+          retryApprovedAction,
+          retryOrderId,
+          scenario,
+          true,
+          customerId
+        );
+      } else {
+        try {
+          const retryExecutionResult = await run(
+            executionAgent,
+            `${retryExecutionInput}
 IMPORTANT:
 
 For RESOLVE_DELIVERY_DELAY, call the
@@ -1064,109 +1216,67 @@ Do not infer these values.
 Do not request these values.
 They are explicitly provided by the orchestrator.
 `,
-        {
-          context: {
-            customerId: customerId,
-          },
+            {
+              context: {
+                customerId,
+                approvedAction: retryApprovedAction,
+                orderId: retryOrderId,
+                supportRequestId,
+                customerIssue: customerQuery,
+                issueCategory: extractClassificationValue(
+                  classificationOutput,
+                  "Issue Category",
+                  "Other"
+                ),
+                priority: extractClassificationPriority(
+                  classificationOutput
+                ),
+              },
+            }
+          );
+
+          executionOutput =
+            finalOutputText(retryExecutionResult);
+        } catch (error) {
+          executionOutput = executionFailureOutput(
+            retryApprovedAction,
+            error
+          );
         }
+      }
+
+      verificationOutput = getExecutionVerification(
+        executionOutput,
+        retryApprovedAction
       );
 
-      executionOutput =
-        finalOutputText(retryExecutionResult);
+      await saveWorkflowHistory(
+        supportRequestId,
+        "Execution Agent",
+        retryExecutionInput,
+        executionOutput
+      );
     }
-
 
     console.log("\nRETRY EXECUTION OUTPUT:");
     console.log(executionOutput);
 
 
-    // ==========================================================
-    // RETRY VERIFICATION
-    // ==========================================================
-
-    console.log(
-      "\n→ Running Verification Agent again..."
-    );
-
-
-    if (MOCK_MODE) {
-
-      if (
-        scenario ===
-        "VERIFICATION_ALWAYS_FAIL"
-      ) {
-
-        verificationOutput =
-          await mockVerificationAlwaysFail();
-
-      } else {
-
-        verificationOutput =
-          await mockVerificationRetrySuccess();
-      }
-
-    } else {
-
-      const retryVerificationPrompt = `
-
-Verify the retry execution.
-
-Original Customer Issue:
-${customerQuery}
-
-Investigation Result:
-${investigationOutput}
-
-Policy Decision:
-${policyOutput}
-
-Approved Resolution:
-${resolutionOutput}
-
-Execution Result:
-${executionOutput}
-
-IMPORTANT:
-
-The Execution Result is the authoritative evidence
-of whether the approved action was actually executed.
-
-Verify only the information provided.
-
-Do not invent evidence.
-
-Do not require information that the execution
-result does not provide.
-
-Return:
-
-Verification Status:
-Resolution Valid:
-Issue Resolved:
-Pending Actions:
-Escalation Required:
-Reason:
-Next Agent:
-`;
-
-      const retryVerificationResult =
-        await run(
-          verificationAgent,
-          retryVerificationPrompt
-        );
-
-      verificationOutput =
-        finalOutputText(
-          retryVerificationResult
-        );
-    }
-
-
     verificationDecision =
-      getVerificationDecision(
-        verificationOutput
-      );
+      retryApprovedAction === "REQUEST_INFORMATION"
+        ? {
+            verified: false,
+            failed: false,
+            escalated: false,
+          }
+        : getVerificationDecision(verificationOutput);
 
+    await saveWorkflowHistory(
+      supportRequestId,
+      "Deterministic Verification",
+      executionOutput,
+      verificationOutput
+    );
 
     console.log(
       "\nVERIFICATION AFTER RE-PLAN:"
@@ -1231,12 +1341,25 @@ Next Agent:
     finalStatus =
       "AWAITING_INFORMATION";
 
-  } else if (policyDecision.approvalRequired) {
+  } else if (
+    policyDecision.approvalRequired ||
+    (
+      !verificationDecision.escalated &&
+      (
+        approvedAction === "REQUEST_REFUND" ||
+        approvedAction === "REQUEST_REPLACEMENT"
+      )
+    )
+  ) {
 
     finalStatus =
       "AWAITING_APPROVAL";
 
-  } else if (policyDecision.escalated) {
+  } else if (
+    policyDecision.escalated ||
+    approvedAction === "ESCALATE" ||
+    verificationDecision.escalated
+  ) {
 
     finalStatus =
       "ESCALATION_REQUIRED";
@@ -1249,13 +1372,6 @@ Next Agent:
 
     finalStatus =
       "VERIFIED";
-
-  } else if (
-    verificationDecision.escalated
-  ) {
-
-    finalStatus =
-      "ESCALATION_REQUIRED";
 
   } else if (
     verificationDecision.failed
@@ -1290,6 +1406,7 @@ Next Agent:
       "→ Escalating to Human Support."
     );
 
+    const failedVerificationOutput = verificationOutput;
 
     finalStatus =
       "ESCALATION_REQUIRED";
@@ -1318,6 +1435,19 @@ Next Agent: Communication Agent
       failed: false,
       escalated: true,
     };
+
+    await saveWorkflowHistory(
+      supportRequestId,
+      "Resolution Agent",
+      failedVerificationOutput,
+      resolutionOutput
+    );
+    await saveWorkflowHistory(
+      supportRequestId,
+      "Deterministic Verification",
+      executionOutput,
+      verificationOutput
+    );
   }
 
 
@@ -1336,18 +1466,45 @@ Next Agent: Communication Agent
   console.log("\n▶ Running Communication Agent...");
 
   let communicationOutput: string;
+  const communicationHistoryInput = `
+Original Customer Issue:
+${customerQuery}
+
+Investigation Findings:
+${investigationOutput}
+
+Policy Result:
+${policyOutput}
+
+Resolution Result:
+${resolutionOutput}
+
+Execution Result:
+${executionOutput}
+
+Verification Result:
+${verificationOutput}
+
+Final Workflow Status:
+${finalStatus}
+`;
 
   if (MOCK_MODE) {
 
-    if (finalStatus === "VERIFIED") {
+    if (
+      finalStatus === "VERIFIED" &&
+      approvedAction === "CREATE_SUPPORT_TICKET"
+    ) {
+
+      communicationOutput = `
+A support ticket has been created for your issue.
+Our support team will review it and follow up.
+`;
+
+    } else if (finalStatus === "VERIFIED") {
 
       communicationOutput =
         await mockCommunicationNormal();
-
-    } else if (finalStatus === "ESCALATED") {
-
-      communicationOutput =
-        await mockCommunicationEscalation();
 
     } else if (finalStatus === "AWAITING_INFORMATION") {
 
@@ -1395,11 +1552,20 @@ or Resolution Plan.
 Original Customer Issue:
 ${customerQuery}
 
+Approved Action:
+${approvedAction}
+
 Investigation Findings:
 ${investigationOutput}
 
+Policy Result:
+${policyOutput}
+
 Resolution Result:
 ${resolutionOutput}
+
+Execution Result:
+${executionOutput}
 
 Verification Result:
 ${verificationOutput}
@@ -1418,7 +1584,12 @@ FOLLOW THESE RULES IN THIS EXACT PRIORITY:
 
 If Final Workflow Status is VERIFIED:
 
-- Tell the customer that the issue has been successfully resolved.
+- If the Approved Action is CREATE_SUPPORT_TICKET, confirm that the ticket
+  was created and explain that the issue still needs support follow-up.
+- Do not claim the underlying issue is resolved unless the execution result
+  and verification result establish that it is resolved.
+- For other verified resolution actions, tell the customer that the issue
+  has been successfully resolved.
 - Do NOT say that the resolution is unconfirmed.
 - Do NOT ask the customer to confirm information that has already
   been verified by the workflow.
@@ -1491,7 +1662,7 @@ Return ONLY the final customer-facing response.
   await saveWorkflowHistory(
   supportRequestId,
   "Communication Agent",
-  verificationOutput,
+  communicationHistoryInput,
   communicationOutput
 );
 
@@ -1502,7 +1673,7 @@ async function saveWorkflowHistory(
   output: string,
   status: string = "COMPLETED"
 ) {
-  await prisma.workflowHistory.create({
+  await workflowPersistence.workflowHistory.create({
     data: {
       supportRequestId,
       agentName,
@@ -1512,8 +1683,7 @@ async function saveWorkflowHistory(
     },
   });
 }
-console.log("\n✓ Communication completed");
-await prisma.supportRequest.update({
+await workflowPersistence.supportRequest.update({
   where: {
     id: supportRequestId,
   },

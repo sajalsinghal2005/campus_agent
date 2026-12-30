@@ -9,6 +9,10 @@ const adapter = new PrismaPg({
 
 const prisma = new PrismaClient({ adapter });
 
+function daysAgo(days: number): Date {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+}
+
 async function main() {
   // Customers
   await prisma.customer.createMany({
@@ -64,7 +68,7 @@ if ("user" in prisma) {
         paymentStatus: "Paid",
         orderStatus: "In Transit",
         deliveryStatus: "Delayed",
-        expectedDate: new Date("2026-12-24"),
+        expectedDate: daysAgo(6),
       },
       {
         id: "ORD102",
@@ -74,7 +78,7 @@ if ("user" in prisma) {
         paymentStatus: "Paid",
         orderStatus: "Delivered",
         deliveryStatus: "On Time",
-        expectedDate: new Date("2026-12-22"),
+        expectedDate: daysAgo(8),
       },
       {
         id: "ORD103",
@@ -84,7 +88,7 @@ if ("user" in prisma) {
         paymentStatus: "Paid",
         orderStatus: "Processing",
         deliveryStatus: "Pending",
-        expectedDate: new Date("2026-12-28"),
+        expectedDate: daysAgo(2),
       },
     ],
     skipDuplicates: true,
