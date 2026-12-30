@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Resolve Support Frontend
 
-## Getting Started
+The single frontend is a Next.js application with the customer-ID/password
+login and support workflow.
 
-First, run the development server:
+## Run locally
+
+Start the API in one terminal:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd autonomous-support-agent
+npm run api
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Start this frontend from a second terminal at the repository root:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cd frontend
+npm ci
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open `http://localhost:3000` (or `/login`), enter a customer ID and password,
+then submit a support request from the agent page.
 
-## Learn More
+## Frontend name and API
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`FRONTEND_NAME` is read from `../autonomous-support-agent/.env` and shown on the
+login page and browser title. It defaults to `Resolve`.
+`FRONTEND_URL` in the same file should be `http://localhost:3000` for local
+development. `VITE_API_URL`, if set, is used as the support API URL; otherwise
+the frontend uses `http://localhost:4000`.

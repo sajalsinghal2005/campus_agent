@@ -9,16 +9,15 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "better-auth": "^1.7.32",
+    "@next/env": "16.5.3",
+    "lucide-react": "^1.96.0",
     "next": "16.5.3",
-    "nodemailer": "^11.4.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^24.19.5",
-    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
