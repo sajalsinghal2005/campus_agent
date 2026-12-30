@@ -81,11 +81,11 @@ app.post(
 
       const result = await runSupportWorkflow(message.trim(), customerId);
 
-    return reply.send({
+return reply.send({
   status: result.finalStatus,
   message: result.communicationOutput,
-  action: result.approvedAction,
-  execution: result.executionOutput,
+  action: result.resolutionOutput,
+  execution: result.verificationOutput,
 });
     } catch (error) {
   console.error("Support API Error:", error);
