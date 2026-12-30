@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Headphones,
@@ -17,7 +17,9 @@ type Message = {
   text: string;
 };
 
+
 function App() {
+
   const [customerId, setCustomerId] = useState("");
   const [password, setPassword] = useState("");
 
@@ -34,6 +36,68 @@ function App() {
   const [workflowStatus, setWorkflowStatus] = useState<
     "idle" | "processing" | "completed"
   >("idle");
+
+  const agents = [
+    "Intake Agent",
+    "Classification Agent",
+    "Investigation Agent",
+    "Policy Agent",
+    "Resolution Agent",
+    "Execution Agent",
+    "Deterministic Verification",
+    "Communication Agent",
+  ];
+
+  const [activeAgent, setActiveAgent] = useState(-1);
+
+  useEffect(() => {
+    if (!loggedIn) {
+      return;
+    }
+
+    const eventSource = new EventSource(
+      "http://localhost:4000/api/support/events",
+      {
+        withCredentials: true,
+      }
+    );
+
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+
+        if (data.type !== "agent") {
+          return;
+        }
+
+        const agentIndex = agents.indexOf(data.agent);
+
+        if (agentIndex === -1) {
+          return;
+        }
+
+        if (data.status === "started") {
+          setActiveAgent(agentIndex);
+        }
+
+        if (data.status === "completed") {
+          setActiveAgent((current) =>
+            Math.max(current, agentIndex + 1)
+          );
+        }
+      } catch {
+        // Ignore invalid SSE messages
+      }
+    };
+
+    eventSource.onerror = () => {
+      eventSource.close();
+    };
+
+    return () => {
+      eventSource.close();
+    };
+  }, [loggedIn]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -69,7 +133,7 @@ function App() {
       setLoading(false);
     }
   }
-
+ 
   async function handleSupport(e: React.FormEvent) {
     e.preventDefault();
 
@@ -92,6 +156,8 @@ function App() {
     ]);
 
     setWorkflowStatus("processing");
+setActiveAgent(0);
+setSupportLoading(true);
     setSupportLoading(true);
     setError("");
 
@@ -128,8 +194,10 @@ function App() {
       ]);
 
       setWorkflowStatus("completed");
+setActiveAgent(agents.length);
     } catch (err) {
       setWorkflowStatus("idle");
+setActiveAgent(-1);
 
       setError(
         err instanceof Error
@@ -534,37 +602,70 @@ function App() {
                 </div>
               </div>
 
-              <div className="space-y-4">
-                {[
-                  "Intake Agent",
-                  "Classification Agent",
-                  "Investigation Agent",
-                  "Policy Agent",
-                  "Resolution Agent",
-                  "Execution Agent",
-                  "Deterministic Verification",
-                  "Communication Agent",
-                ].map((agent, index) => {
-                  return (
-                    <div
-                      key={agent}
-                      className="flex items-center gap-3"
-                    >
-                      <div
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400"
-                      >
-                        <span className="text-[10px]">
-                          {index + 1}
-                        </span>
-                      </div>
+             <div className="space-y-4">
+  {agents.map((agent, index) => {
+    const isCompleted =
+      workflowStatus === "completed" ||
+      index < activeAgent;
 
-                      <span className="text-xs text-slate-500">
-                        {agent}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+    const isActive =
+      workflowStatus === "processing" &&
+      index === activeAgent;
+
+    return (
+      <div
+        key={agent}
+        className="flex items-center gap-3"
+      >
+        <div
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-all ${
+            isCompleted
+              ? "bg-emerald-100 text-emerald-600"
+              : isActive
+                ? "bg-indigo-100 text-indigo-600"
+                : "bg-slate-100 text-slate-400"
+          }`}
+        >
+          {isCompleted ? (
+            <span className="text-xs font-semibold">✓</span>
+          ) : isActive ? (
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-indigo-500" />
+          ) : (
+            <span className="text-[10px]">
+              {index + 1}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-1 items-center justify-between">
+          <span
+            className={`text-xs transition-colors ${
+              isCompleted
+                ? "font-medium text-slate-700"
+                : isActive
+                  ? "font-medium text-indigo-600"
+                  : "text-slate-400"
+            }`}
+          >
+            {agent}
+          </span>
+
+          {isActive && (
+            <span className="text-[10px] font-medium text-indigo-500">
+              Working
+            </span>
+          )}
+
+          {isCompleted && (
+            <span className="text-[10px] text-emerald-500">
+              Done
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  })}
+</div>
 
             </div>
 

@@ -6,6 +6,7 @@ import cors from "@fastify/cors";
 import { authenticate } from "../auth/auth.middleware.js";
 import { runSupportWorkflow } from "../agents/orchestrator.js";
 import "../config/openrouter.js";
+import { addWorkflowClient } from "../events/workflow.events.js";
 const app = Fastify({
   logger: true,
 });
@@ -23,7 +24,35 @@ app.get("/health", async () => {
 });
 
 await app.register(cookie);
+app.get(
+  "/api/support/events",
+  { preHandler: authenticate },
+  async (request, reply) => {
+    const customerId = request.customerId;
 
+    if (!customerId) {
+      return reply.status(401).send({
+        error: "Authentication required",
+      });
+    }
+
+    const origin = request.headers.origin;
+
+    reply.hijack();
+
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "Access-Control-Allow-Origin": origin ?? "http://localhost:5173",
+      "Access-Control-Allow-Credentials": "true",
+    });
+
+    reply.raw.write(": connected\n\n");
+
+    addWorkflowClient(customerId, reply.raw);
+  }
+);
 app.post(
   "/api/support",
   { preHandler: authenticate },
