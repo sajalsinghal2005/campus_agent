@@ -112,5 +112,8 @@ Follow the existing safety rules and output format.
 `;
 
   // 5. Run the existing Policy Agent
-  return await run(policyAgent, policyInput);
+  return {
+    input: policyInput,
+    result: await run(policyAgent, policyInput),
+  };
 }
