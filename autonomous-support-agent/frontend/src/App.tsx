@@ -10,7 +10,8 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
-
+const API_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:4000";
 type Message = {
   id: number;
   type: "user" | "agent";
@@ -36,6 +37,10 @@ function App() {
   const [workflowStatus, setWorkflowStatus] = useState<
     "idle" | "processing" | "completed"
   >("idle");
+const [resolutionData, setResolutionData] = useState<{
+  action: string;
+  execution: string;
+} | null>(null);
 
   const agents = [
     "Intake Agent",
@@ -56,7 +61,7 @@ function App() {
     }
 
     const eventSource = new EventSource(
-      "http://localhost:4000/api/support/events",
+      `${API_URL}/api/support/events`,
       {
         withCredentials: true,
       }
@@ -106,7 +111,7 @@ function App() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:4000/api/login", {
+      const response = await fetch(`${API_URL}/api/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -155,15 +160,15 @@ function App() {
       },
     ]);
 
-    setWorkflowStatus("processing");
+ setWorkflowStatus("processing");
 setActiveAgent(0);
 setSupportLoading(true);
-    setSupportLoading(true);
-    setError("");
+setResolutionData(null);
+setError("");
 
     try {
       const response = await fetch(
-        "http://localhost:4000/api/support",
+       `${API_URL}/api/support`,
         {
           method: "POST",
           headers: {
@@ -183,6 +188,11 @@ setSupportLoading(true);
           data.details || data.error || "Support request failed"
         );
       }
+
+      setResolutionData({
+  action: data.action,
+  execution: data.execution,
+});
 
       setMessages((current) => [
         ...current,
@@ -212,7 +222,7 @@ setActiveAgent(-1);
 
   async function handleLogout() {
     try {
-      await fetch("http://localhost:4000/api/logout", {
+      await fetch(`${API_URL}/api/logout`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -603,71 +613,153 @@ setActiveAgent(-1);
               </div>
 
              <div className="space-y-4">
-  {agents.map((agent, index) => {
-    const isCompleted =
-      workflowStatus === "completed" ||
-      index < activeAgent;
+{agents.map((agent, index) => {
+  const isCompleted =
+    workflowStatus === "completed" || index < activeAgent;
 
-    const isActive =
-      workflowStatus === "processing" &&
-      index === activeAgent;
+  const isActive =
+    workflowStatus === "processing" &&
+    index === activeAgent;
 
-    return (
+  return (
+    <div
+      key={agent}
+      className="flex items-center gap-3"
+    >
+      {/* Status Circle */}
       <div
-        key={agent}
-        className="flex items-center gap-3"
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-all ${
+          isCompleted
+            ? "bg-emerald-100 text-emerald-600"
+            : isActive
+              ? "bg-indigo-100 text-indigo-600"
+              : "bg-slate-100 text-slate-400"
+        }`}
       >
-        <div
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-all ${
-            isCompleted
-              ? "bg-emerald-100 text-emerald-600"
-              : isActive
-                ? "bg-indigo-100 text-indigo-600"
-                : "bg-slate-100 text-slate-400"
-          }`}
-        >
-          {isCompleted ? (
-            <span className="text-xs font-semibold">✓</span>
-          ) : isActive ? (
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-indigo-500" />
-          ) : (
-            <span className="text-[10px]">
-              {index + 1}
-            </span>
-          )}
-        </div>
+        {isCompleted ? (
+          <span className="text-xs font-bold">✓</span>
+        ) : isActive ? (
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-indigo-500" />
+        ) : (
+          <span className="text-[10px] font-medium">
+            {index + 1}
+          </span>
+        )}
+      </div>
 
-        <div className="flex flex-1 items-center justify-between">
+      {/* Agent Name + Status */}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
           <span
-            className={`text-xs transition-colors ${
+            className={`text-xs ${
               isCompleted
                 ? "font-medium text-slate-700"
                 : isActive
-                  ? "font-medium text-indigo-600"
+                  ? "font-semibold text-indigo-600"
                   : "text-slate-400"
             }`}
           >
             {agent}
           </span>
 
-          {isActive && (
-            <span className="text-[10px] font-medium text-indigo-500">
-              Working
-            </span>
-          )}
-
-          {isCompleted && (
-            <span className="text-[10px] text-emerald-500">
-              Done
-            </span>
-          )}
+          <span
+            className={`text-[10px] ${
+              isCompleted
+                ? "text-emerald-500"
+                : isActive
+                  ? "text-indigo-500"
+                  : "text-slate-400"
+            }`}
+          >
+            {isCompleted
+              ? "Done"
+              : isActive
+                ? "Working..."
+                : "Waiting"}
+          </span>
         </div>
-      </div>
-    );
-  })}
-</div>
 
+        {isActive && (
+          <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full w-1/2 animate-pulse rounded-full bg-indigo-400" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+})}
+              </div>
             </div>
+
+         {workflowStatus === "completed" && resolutionData && (
+  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="mb-4 flex items-center justify-between">
+      <div>
+        <p className="text-sm font-semibold text-slate-800">
+          Resolution Summary
+        </p>
+
+        <p className="mt-0.5 text-[11px] text-slate-400">
+          Latest support request
+        </p>
+      </div>
+
+      <div className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-600">
+        Resolved
+      </div>
+    </div>
+
+    <div className="space-y-3">
+
+      {/* Issue */}
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-slate-400">
+          Issue
+        </span>
+
+        <span className="text-xs font-medium text-slate-700">
+          Delivery Delay
+        </span>
+      </div>
+
+      {/* Order */}
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-slate-400">
+          Order
+        </span>
+
+        <span className="text-xs font-medium text-slate-700">
+          ORD101 · Wireless Headphones
+        </span>
+      </div>
+
+      {/* Action */}
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-xs text-slate-400">
+          Action
+        </span>
+
+        <span className="text-right text-xs font-medium text-slate-700">
+          {resolutionData.action === "RESOLVE_DELIVERY_DELAY"
+            ? "Resolve Delivery Delay"
+            : resolutionData.action}
+        </span>
+      </div>
+
+      {/* Status */}
+      <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+        <span className="text-xs text-slate-400">
+          Status
+        </span>
+
+        <span className="text-xs font-medium text-emerald-600">
+          Successfully Resolved
+        </span>
+      </div>
+
+    </div>
+  </div>
+)}
 
             {/* Quick Info */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

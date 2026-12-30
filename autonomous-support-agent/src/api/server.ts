@@ -12,10 +12,9 @@ const app = Fastify({
 });
 
 await app.register(cors, {
-  origin: true,
+  origin: process.env.FRONTEND_URL || "http://localhost:5173",
   credentials: true,
 });
-
 app.get("/health", async () => {
   return {
     status: "OK",
@@ -82,10 +81,12 @@ app.post(
 
       const result = await runSupportWorkflow(message.trim(), customerId);
 
-      return reply.send({
-        status: result.finalStatus,
-        message: result.communicationOutput,
-      });
+    return reply.send({
+  status: result.finalStatus,
+  message: result.communicationOutput,
+  action: result.approvedAction,
+  execution: result.executionOutput,
+});
     } catch (error) {
   console.error("Support API Error:", error);
 
