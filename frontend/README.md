@@ -29,12 +29,14 @@ then submit a support request from the agent page.
 login page and browser title. It defaults to `Resolve`.
 `FRONTEND_URL` in the same file should be `http://localhost:3000` for local
 development. Set `VITE_API_URL=http://localhost:4000` in the frontend's
-`.env.local` for local development. The Next.js config reads `VITE_API_URL` at
-build time and exposes it to the client as `NEXT_PUBLIC_API_URL`. If unset, the
-frontend uses `https://campus-agent-0kwa.onrender.com`.
+`.env.local` for local development, or set `NEXT_PUBLIC_API_URL` directly.
+The Next.js config exposes the selected URL to the client as
+`NEXT_PUBLIC_API_URL`. In production, it uses `NEXT_PUBLIC_API_URL` or defaults
+to `https://campus-agent-0kwa.onrender.com`; a localhost production URL fails
+the build.
 
-For Vercel, set `VITE_API_URL=https://campus-agent-0kwa.onrender.com` in the
-project's environment variables and redeploy. Set the Render backend's
+For Vercel, set `NEXT_PUBLIC_API_URL=https://campus-agent-0kwa.onrender.com` in
+the project's environment variables and redeploy. Set the Render backend's
 `FRONTEND_URL` to `https://campus-agent-nine.vercel.app` and
 `NODE_ENV=production`. Do not put database URLs or backend API keys in frontend
 environment variables.
