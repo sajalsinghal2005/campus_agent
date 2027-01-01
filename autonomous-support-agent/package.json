@@ -3,7 +3,7 @@
   "name": "autonomous-support-agent",
   "scripts": {
     "dev": "node --env-file=.env --import tsx src/index.ts",
-    "build": "prisma generate && tsc",
+    "build": "prisma generate && tsc && node scripts/copy-knowledge.mjs",
     "start": "node dist/api/server.js",
     "api": "tsx src/api/server.ts",
     "test": "node --import tsx src/agents/orchestrator.test.ts"
