@@ -8,6 +8,7 @@ import { resolutionAgent } from "./resolution.agent.js";
 import { communicationAgent } from "./communication.agent.js";
 import { executionAgent } from "./execution.agent.js";
 import type { ExecutionContext } from "../types/context.js";
+import { emitWorkflowEvent } from "../events/workflow.events.js";
 import {
   mockIntake,
   mockClassification,
@@ -434,7 +435,11 @@ export async function runSupportWorkflow(
   // ============================================================
 
   console.log("\n▶ Running Intake Agent...");
-
+  emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Intake Agent",
+  status: "started",
+});
   let intakeOutput: string;
 
   if (MOCK_MODE) {
@@ -461,12 +466,22 @@ export async function runSupportWorkflow(
   intakeOutput
 );
 
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Intake Agent",
+  status: "completed",
+});
+
   // ============================================================
   // 2. CLASSIFICATION
   // ============================================================
 
   console.log("\n▶ Running Classification Agent...");
-
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Classification Agent",
+  status: "started",
+});
   let classificationOutput: string;
 
   if (MOCK_MODE) {
@@ -493,12 +508,24 @@ export async function runSupportWorkflow(
   classificationOutput
 );
 
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Classification Agent",
+  status: "completed",
+});
+
 
   // ============================================================
   // 3. INVESTIGATION
   // ============================================================
 
-  console.log("\n▶ Running Investigation Agent...");
+ console.log("\n▶ Running Investigation Agent...");
+
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Investigation Agent",
+  status: "started",
+});
 
   let investigationOutput: string;
 
@@ -554,11 +581,21 @@ Do not fabricate customer or order records.
   investigationInput,
   investigationOutput
 );
-
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Investigation Agent",
+  status: "completed",
+});
 
   // ============================================================
   // 4. POLICY
   // ============================================================
+  emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Policy Agent",
+  status: "started",
+});
+  
   let policyInput = `Investigation Report:\n${investigationOutput}`;
   console.log("\n▶ Running Policy Agent...");
 
@@ -611,6 +648,11 @@ Do not fabricate customer or order records.
   policyOutput
 );
 
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Policy Agent",
+  status: "completed",
+});
 
   // ============================================================
   // POLICY DECISION
@@ -986,6 +1028,11 @@ Error: None
     // ==========================================================
     // RETRY RESOLUTION
     // ==========================================================
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Resolution Agent",
+  status: "started",
+});
 
     const retryResolutionInput = `
 You are retrying an unsuccessful customer support resolution.
@@ -1053,12 +1100,21 @@ Return a clear resolution plan.
 
     console.log("\nRETRY RESOLUTION OUTPUT:");
     console.log(resolutionOutput);
-
+    
+    emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Resolution Agent",
+  status: "completed",
+});
 
     // ==========================================================
     // RETRY EXECUTION
     // ==========================================================
-
+    emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Execution Agent",
+  status: "started",
+});
     const retryOrderId = extractOrderId(investigationOutput);
     let retryApprovedAction = extractResolutionAction(resolutionOutput);
 
@@ -1282,6 +1338,12 @@ Do not infer or request these values.`,
     }
   }
 
+  emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Execution Agent",
+  status: "completed",
+});
+
 
   // ============================================================
   // 9. DETERMINE FINAL WORKFLOW STATUS
@@ -1420,7 +1482,13 @@ Next Agent: Communication Agent
   // 10. COMMUNICATION
   // ============================================================
 
-  console.log("\n▶ Running Communication Agent...");
+console.log("\n▶ Running Communication Agent...");
+
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Communication Agent",
+  status: "started",
+});
 
   let communicationOutput: string;
   const communicationHistoryInput = `
@@ -1649,6 +1717,12 @@ await workflowPersistence.supportRequest.update({
     finalResponse: communicationOutput,
   },
 });
+
+emitWorkflowEvent(customerId, {
+  type: "agent",
+  agent: "Communication Agent",
+  status: "completed",
+});
   // ============================================================
   // WORKFLOW COMPLETE
   // ============================================================
@@ -1671,6 +1745,10 @@ await workflowPersistence.supportRequest.update({
     policyOutput,
 
     resolutionOutput,
+
+    executionOutput,
+
+    approvedAction,
 
     verificationOutput,
 

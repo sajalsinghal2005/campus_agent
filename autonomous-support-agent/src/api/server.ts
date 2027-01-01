@@ -12,7 +12,7 @@ const app = Fastify({
 });
 
 await app.register(cors, {
-  origin: process.env.FRONTEND_URL || "http://localhost:5173",
+  origin: process.env.FRONTEND_URL || "http://localhost:3000",
   credentials: true,
 });
 app.get("/health", async () => {
@@ -43,7 +43,7 @@ app.get(
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
-      "Access-Control-Allow-Origin": origin ?? "http://localhost:5173",
+      "Access-Control-Allow-Origin": origin ?? "http://localhost:3000",
       "Access-Control-Allow-Credentials": "true",
     });
 
