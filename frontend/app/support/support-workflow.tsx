@@ -144,6 +144,7 @@ const [resolutionData, setResolutionData] = useState<{
  
   async function handleSupport(e: React.FormEvent) {
     e.preventDefault();
+    setError("");
 
     if (!message.trim() || supportRequestInFlight.current) {
       return;
@@ -167,7 +168,6 @@ const [resolutionData, setResolutionData] = useState<{
 setActiveAgent(0);
 setSupportLoading(true);
 setResolutionData(null);
-setError("");
 
     try {
       const response = await fetch(
@@ -505,13 +505,17 @@ setActiveAgent(-1);
 
                 <input
                   value={message}
-                  onChange={(e) => setMessage(e.target.value)}
+                  onChange={(e) => {
+                    setMessage(e.target.value);
+                    setError("");
+                  }}
                   placeholder="Describe your issue..."
                   disabled={supportLoading}
                   className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-slate-400"
                 />
 
                 <button
+                  type="submit"
                   disabled={!message.trim() || supportLoading}
                   className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-950 text-white transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
                 >
