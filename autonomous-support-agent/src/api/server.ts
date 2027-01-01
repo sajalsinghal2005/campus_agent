@@ -128,7 +128,7 @@ app.post("/api/login", async (request, reply) => {
   reply.setCookie("session", result.token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
     path: "/",
     maxAge: 7 * 24 * 60 * 60,
   });
@@ -148,7 +148,7 @@ app.post("/api/logout", async (request, reply) => {
   reply.clearCookie("session", {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
     path: "/",
   });
 

@@ -1,7 +1,7 @@
 const configuredApiBaseUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
 
 if (!configuredApiBaseUrl) {
-  throw new Error("VITE_API_URL must be configured for the frontend.");
+  throw new Error("NEXT_PUBLIC_API_URL must be configured for the frontend.");
 }
 
 const apiBaseUrl = configuredApiBaseUrl.replace(/\/+$/, "");
