@@ -12,9 +12,8 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
+import { apiUrl } from "../../lib/api";
 import styles from "../login/login.module.css";
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const FRONTEND_NAME = process.env.NEXT_PUBLIC_FRONTEND_NAME || "Resolve";
 const agents = [
   "Intake Agent",
@@ -65,7 +64,7 @@ const [resolutionData, setResolutionData] = useState<{
     }
 
     const eventSource = new EventSource(
-      `${API_URL}/api/support/events`,
+      apiUrl("/api/support/events"),
       {
         withCredentials: true,
       }
@@ -115,7 +114,7 @@ const [resolutionData, setResolutionData] = useState<{
     setLoading(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/login`, {
+      const response = await fetch(apiUrl("/api/login"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -172,7 +171,7 @@ setError("");
 
     try {
       const response = await fetch(
-       `${API_URL}/api/support`,
+        apiUrl("/api/support"),
         {
           method: "POST",
           headers: {
@@ -226,7 +225,7 @@ setActiveAgent(-1);
 
   async function handleLogout() {
     try {
-      await fetch(`${API_URL}/api/logout`, {
+      await fetch(apiUrl("/api/logout"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

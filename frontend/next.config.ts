@@ -5,7 +5,8 @@ import path from "node:path";
 loadEnvConfig(path.resolve(process.cwd(), "../autonomous-support-agent"));
 
 const frontendName = process.env.FRONTEND_NAME?.trim() || "Resolve";
-const apiUrl = process.env.VITE_API_URL?.trim() || "http://localhost:4000";
+const apiUrl =
+  process.env.VITE_API_URL?.trim() || "https://campus-agent-0kwa.onrender.com";
 
 const nextConfig: NextConfig = {
   env: {
